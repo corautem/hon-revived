@@ -1,139 +1,91 @@
-"""Tests for setting up and unloading the hOn integration."""
-
-import json
 import logging
-import threading
-from pathlib import Path
-from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
-import pytest
-from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
-from pyhon.exceptions import HonAuthenticationError
+from pyhon import log
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.hon import UNSUPPORTED_HA_ISSUE
-from custom_components.hon.const import DOMAIN
+from custom_components.hon import ISSUE_RESTART_REQUIRED, check_awscrt_version
+from custom_components.hon.const import (
+    CONF_INTEGRATION,
+    CONF_REFRESH_TOKEN,
+    DOMAIN,
+    INTEGRATION,
+)
 
-from .conftest import PASSWORD, FakeHon, login_url_error
 
-EN_JSON = Path(__file__).parent.parent / "custom_components/hon/translations/en.json"
-
-
-async def test_older_home_assistant_is_refused_with_a_repair_issue(
-    hass: HomeAssistant, config_entry: MockConfigEntry, fake_hon: FakeHon
-) -> None:
-    config_entry.add_to_hass(hass)
+async def test_setup_marks_existing_entry(hass: HomeAssistant) -> None:
+    # An entry created before the marker existed (also the format of Andre0512/hon)
+    data = {CONF_EMAIL: "test@example.com", CONF_PASSWORD: "password"}
+    entry = MockConfigEntry(domain=DOMAIN, unique_id=data[CONF_EMAIL], data=data)
+    entry.add_to_hass(hass)
+    hon = MagicMock()
+    hon.api.auth.refresh_token = "token"
+    hon.close = AsyncMock()  # the fork closes Hon on unload
     with (
-        patch("custom_components.hon.MINOR_VERSION", 10),
-        patch("custom_components.hon.HA_VERSION", "2026.10.4"),
+        patch("custom_components.hon.Hon") as hon_class,
+        patch.object(hass.config_entries, "async_forward_entry_setups", AsyncMock()),
+        patch.object(
+            hass.config_entries,
+            "async_unload_platforms",
+            AsyncMock(return_value=True),
+        ),
     ):
-        assert not await hass.config_entries.async_setup(config_entry.entry_id)
-        await hass.async_block_till_done()
+        hon_class.return_value.create = AsyncMock(return_value=hon)
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        assert entry.data == {
+            **data,
+            CONF_REFRESH_TOKEN: "token",
+            CONF_INTEGRATION: INTEGRATION,
+        }
+        assert await hass.config_entries.async_unload(entry.entry_id)
 
-    assert config_entry.state is ConfigEntryState.SETUP_ERROR
-    assert fake_hon.notify is None  # stopped before logging in to hOn
-    issue = ir.async_get(hass).async_get_issue(DOMAIN, UNSUPPORTED_HA_ISSUE)
+
+async def test_awscrt_upgraded_while_loaded_needs_restart(hass: HomeAssistant) -> None:
+    data = {CONF_EMAIL: "test@example.com", CONF_PASSWORD: "password"}
+    entry = MockConfigEntry(domain=DOMAIN, unique_id=data[CONF_EMAIL], data=data)
+    entry.add_to_hass(hass)
+    with (
+        patch("custom_components.hon.awscrt.__version__", "0.31.1"),
+        patch("custom_components.hon.version", return_value="0.36.1"),
+        patch("custom_components.hon.Hon") as hon_class,
+    ):
+        assert not await hass.config_entries.async_setup(entry.entry_id)
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    hon_class.assert_not_called()
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_RESTART_REQUIRED)
     assert issue is not None
-    assert issue.severity is ir.IssueSeverity.ERROR
-    assert issue.translation_placeholders == {
-        "required": "2026.11.0",
-        "installed": "2026.10.4",
-    }
-    text = json.loads(EN_JSON.read_text(encoding="utf-8"))["issues"][
-        UNSUPPORTED_HA_ISSUE
+    assert issue.translation_placeholders == {"loaded": "0.31.1", "installed": "0.36.1"}
+
+    await check_awscrt_version(hass)
+    assert ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_RESTART_REQUIRED) is None
+
+
+class ListHandler(logging.Handler):
+    def __init__(self) -> None:
+        super().__init__()
+        self.records: list[logging.LogRecord] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.records.append(record)
+
+
+def test_ha_log_gets_only_anonymized_pyhon_records(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # caplog also captures non-propagating loggers, so collect at the root logger
+    handler = ListHandler()
+    root = logging.getLogger()
+    root.addHandler(handler)
+    try:
+        log.get_logger("pyhon.test").warning("mac 34-94-54-c6-bc-a8")
+    finally:
+        root.removeHandler(handler)
+    assert [(r.name, r.getMessage()) for r in handler.records] == [
+        ("pyhon_ha.test", f"mac {log.mac_hash('34-94-54-c6-bc-a8')}")
     ]
-    for placeholder in ("{required}", "{installed}"):
-        assert placeholder in text["description"]
-
-
-async def test_supported_home_assistant_clears_the_repair_issue(
-    hass: HomeAssistant, config_entry: MockConfigEntry, fake_hon: FakeHon
-) -> None:
-    ir.async_create_issue(
-        hass,
-        DOMAIN,
-        UNSUPPORTED_HA_ISSUE,
-        is_fixable=False,
-        severity=ir.IssueSeverity.ERROR,
-        translation_key=UNSUPPORTED_HA_ISSUE,
-    )
-    config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    assert config_entry.state is ConfigEntryState.LOADED
-    assert ir.async_get(hass).async_get_issue(DOMAIN, UNSUPPORTED_HA_ISSUE) is None
-
-
-async def test_unload_stops_the_mqtt_connection(
-    hass: HomeAssistant, config_entry: MockConfigEntry, fake_hon: FakeHon
-) -> None:
-    config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(config_entry.entry_id)
-    await hass.async_block_till_done()
-    assert config_entry.state is ConfigEntryState.LOADED
-    assert config_entry.data["refresh_token"] == "refresh-token"
-
-    assert await hass.config_entries.async_unload(config_entry.entry_id)
-    await hass.async_block_till_done()
-    assert config_entry.state is ConfigEntryState.NOT_LOADED
-    assert DOMAIN not in hass.data
-    fake_hon.mqtt_client._watchdog_task.cancel.assert_called_once()
-    fake_hon.mqtt_client._client.stop.assert_called_once()
-    fake_hon.close.assert_awaited_once()
-
-
-async def test_rejected_login_starts_reauth(
-    hass: HomeAssistant, config_entry: MockConfigEntry, fake_hon: FakeHon
-) -> None:
-    fake_hon.create_error = HonAuthenticationError("Can't login")
-    config_entry.add_to_hass(hass)
-    assert not await hass.config_entries.async_setup(config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    assert config_entry.state is ConfigEntryState.SETUP_ERROR
-    flows = hass.config_entries.flow.async_progress()
-    assert [flow["context"]["source"] for flow in flows] == [SOURCE_REAUTH]
-
-
-async def test_connection_error_retries_without_logging_password(
-    hass: HomeAssistant,
-    config_entry: MockConfigEntry,
-    fake_hon: FakeHon,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    caplog.set_level(logging.DEBUG)
-    fake_hon.create_error = login_url_error()
-    config_entry.add_to_hass(hass)
-    assert not await hass.config_entries.async_setup(config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    assert config_entry.state is ConfigEntryState.SETUP_RETRY
-    assert "ContentTypeError" in caplog.text
-    assert PASSWORD not in caplog.text
-    await hass.config_entries.async_unload(config_entry.entry_id)
-
-
-async def test_mqtt_update_from_another_thread(
-    hass: HomeAssistant, config_entry: MockConfigEntry, fake_hon: FakeHon
-) -> None:
-    config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    coordinator = hass.data[DOMAIN][config_entry.unique_id]["coordinator"]
-    updates: list[tuple[Any, int]] = []
-    remove = coordinator.async_add_listener(
-        lambda: updates.append((coordinator.data, threading.get_ident()))
-    )
-
-    # pyhon calls the callback from the MQTT client thread; the coordinator
-    # (and so every entity) must still be updated on the event loop thread
-    assert fake_hon.notify is not None
-    await hass.async_add_executor_job(fake_hon.notify, {"from": "mqtt"})
-    await hass.async_block_till_done()
-    assert updates == [({"from": "mqtt"}, threading.get_ident())]
-    remove()
+    assert not capsys.readouterr().err

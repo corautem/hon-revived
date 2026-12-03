@@ -1,5 +1,7 @@
 """Tests for the pyhon workarounds."""
 
+# pylint: disable=protected-access
+
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import PropertyMock, patch
@@ -65,7 +67,7 @@ def test_rule_without_typology_is_skipped(value: str | int) -> None:
     rules = HonRuleSet(
         make_command(), {"tempSel": {"probe": {"0": {"maximumValue": value}}}}
     )
-    assert rules.rules == {}
+    assert not rules.rules
 
 
 def test_oven_probe_rules_load() -> None:

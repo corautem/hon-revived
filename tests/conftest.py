@@ -1,105 +1,116 @@
-"""Shared fixtures for the hOn integration tests."""
+"""Shared fixtures: a fake hOn account with one two-zone wine cellar (no network)."""
 
-from collections.abc import Callable, Iterator
-from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from __future__ import annotations
+
+# pytest fixtures are injected by parameter name
+# pylint: disable=redefined-outer-name
+
+from types import SimpleNamespace
+from typing import Any, AsyncGenerator, Callable
+from unittest.mock import patch
 
 import pytest
-from aiohttp import ContentTypeError, RequestInfo
-from multidict import CIMultiDict, CIMultiDictProxy
+from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
+from pyhon.appliance import HonAppliance
 from pytest_homeassistant.common import MockConfigEntry
-from yarl import URL
 
 from custom_components.hon.const import DOMAIN
-
-EMAIL = "user@example.com"
-PASSWORD = "hunter2"
+from tests.wine_cellar_data import APPLIANCE, FakeApi
 
 
-class FakeAppliance:
-    """The parts of pyhon's HonAppliance that the platforms read."""
+@pytest.fixture(autouse=True)
+def auto_enable_custom_integrations(enable_custom_integrations: None) -> None:
+    """Load custom_components/hon from this repository."""
 
-    def __init__(self, appliance_type: str, data: dict[str, Any]) -> None:
-        self.appliance_type = appliance_type
-        self.unique_id = f"{appliance_type.lower()}_test"
-        self.nick_name = appliance_type.lower()
-        self.model_name = "Test model"
-        self.model_id = 1
-        self.connection = True
-        self.settings: dict[str, Any] = {}
-        self.commands: dict[str, Any] = {}
-        self.available_settings: list[str] = []
-        self.data = data
-        self.api = MagicMock()
-        # Read by the device info and data archive exports
-        self.info: dict[str, Any] = {}
-        self.attributes: dict[str, Any] = {}
-        self.statistics: dict[str, Any] = {}
-        self.additional_data: dict[str, Any] = {}
 
-    def get(self, item: str, default: Any = None) -> Any:
-        # Like HonAppliance, a dotted key such as "settings.tempSelZ1" reads
-        # a nested value
-        value: Any = self.data
-        for key in item.split("."):
-            if not isinstance(value, dict) or key not in value:
-                return default
-            value = value[key]
-        return value
+async def make_appliance(api: FakeApi, zone: int = 0) -> HonAppliance:
+    data = dict(getattr(api, "appliance", APPLIANCE))
+    appliance = await HonAppliance(api, data, zone=zone).create()  # type: ignore
+    await appliance.load_commands()
+    await appliance.load_attributes()
+    await appliance.load_statistics()
+    return appliance
 
 
 class FakeHon:
-    """Stands in for pyhon's Hon so no hOn cloud connection is made."""
+    """pyhon.Hon replacement: same appliance order as pyhon (zone clones first)."""
 
-    def __init__(self, appliances: list[FakeAppliance]) -> None:
+    instance: "FakeHon"
+
+    def __init__(self, appliances: list[HonAppliance], api: Any = None) -> None:
         self.appliances = appliances
-        self.api = MagicMock()
-        self.api.auth.refresh_token = "refresh-token"
-        self.notify: Callable[[Any], None] | None = None
-        self.mqtt_client = MagicMock()
-        self.close = AsyncMock()
-        self.create_error: BaseException | None = None
-
-    @property
-    def _mqtt_client(self) -> MagicMock:
-        return self.mqtt_client
+        self.api = SimpleNamespace(
+            auth=SimpleNamespace(refresh_token="test-token"),
+            load_appliances=getattr(api, "load_appliances", None),
+        )
+        self._notify: Callable[[Any], None] | None = None
 
     async def create(self) -> "FakeHon":
-        if self.create_error is not None:
-            raise self.create_error
         return self
 
     def subscribe_updates(self, notify: Callable[[Any], None]) -> None:
-        self.notify = notify
+        self._notify = notify
+
+    def notify(self) -> None:
+        if self._notify:
+            self._notify(None)
+
+    async def close(self) -> None:
+        """The fork closes Hon on unload."""
 
 
 @pytest.fixture
-def config_entry() -> MockConfigEntry:
-    return MockConfigEntry(
+async def api() -> FakeApi:
+    return FakeApi()
+
+
+@pytest.fixture
+async def hon(api: FakeApi) -> FakeHon:
+    appliances = [
+        await make_appliance(api, zone=1),
+        await make_appliance(api, zone=2),
+        await make_appliance(api),
+    ]
+    return FakeHon(appliances, api)
+
+
+@pytest.fixture
+async def setup(
+    hass: HomeAssistant, hon: FakeHon
+) -> AsyncGenerator[MockConfigEntry, None]:
+    entry = MockConfigEntry(
         domain=DOMAIN,
-        title=EMAIL,
-        unique_id=EMAIL,
-        data={"email": EMAIL, "password": PASSWORD},
+        unique_id="test@example.invalid",
+        data={CONF_EMAIL: "test@example.invalid", CONF_PASSWORD: "x"},
     )
+    entry.add_to_hass(hass)
+    with patch("custom_components.hon.Hon", lambda **_: hon):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    yield entry
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
 
 
-@pytest.fixture
-def appliances() -> list[FakeAppliance]:
-    """Appliances on the fake account; tests replace or extend the list."""
-    return []
-
-
-@pytest.fixture
-def fake_hon(appliances: list[FakeAppliance]) -> Iterator[FakeHon]:
-    hon = FakeHon(appliances)
-    with patch("custom_components.hon.Hon", return_value=hon):
-        yield hon
-
-
-def login_url_error() -> ContentTypeError:
-    """An aiohttp error whose message contains the hOn login URL."""
-    url = URL(
-        f"https://api.example/ciam/authorize?username={EMAIL}&password={PASSWORD}"
+def entity_id(hass: HomeAssistant, platform: str, unique_id: str) -> str:
+    """Entity of the base (zone 0) appliance with this unique-id suffix."""
+    registry = er.async_get(hass)
+    result = registry.async_get_entity_id(
+        platform, DOMAIN, f"{APPLIANCE['macAddress']}{unique_id}"
     )
-    info = RequestInfo(url, "GET", CIMultiDictProxy(CIMultiDict()), url)
-    return ContentTypeError(info, (), message="unexpected mimetype: text/html")
+    assert result, unique_id
+    return result
+
+
+def zone_entity_id(
+    hass: HomeAssistant, platform: str, zone: int, unique_id: str
+) -> str:
+    """Entity of a zone device (pyhon zone 1 or 2) with this unique-id suffix."""
+    return entity_id(hass, platform, f"_z{zone}{unique_id}")
+
+
+def climate_id(hass: HomeAssistant, key: str) -> str:
+    """A cellar zone's climate, on its zone device: settings.tempSel is zone 1."""
+    return zone_entity_id(hass, "climate", 2 if key.endswith("Z2") else 1, key)

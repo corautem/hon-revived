@@ -14,6 +14,7 @@ from homeassistant.core import HomeAssistant
 from pyhon.appliance import HonAppliance
 from pyhon.parameter.range import HonParameterRange
 
+from . import wine_cellar
 from .const import DOMAIN
 from .entity import HonEntity
 
@@ -57,6 +58,8 @@ async def async_setup_entry(
 ) -> None:
     entities = []
     for device in hass.data[DOMAIN][entry.unique_id]["hon"].appliances:
+        if wine_cellar.cellar_zone(device):
+            continue  # the light belongs to a two-zone cellar's base device
         for description in LIGHTS.get(device.appliance_type, []):
             if (
                 description.key not in device.available_settings
@@ -110,7 +113,7 @@ class HonLightEntity(HonEntity, LightEntity):
             self._attr_brightness = self.brightness
         else:
             light.value = light.max
-        await self._device.commands[self._command].send()
+        await self._device.commands[self._command].send_specific([self._parameter])
         self.schedule_update_ha_state()
 
     async def async_turn_off(self, **kwargs: Any) -> None:
@@ -119,7 +122,7 @@ class HonLightEntity(HonEntity, LightEntity):
         if not isinstance(light, HonParameterRange):
             raise ValueError()
         light.value = light.min
-        await self._device.commands[self._command].send()
+        await self._device.commands[self._command].send_specific([self._parameter])
         self.schedule_update_ha_state()
 
     @property

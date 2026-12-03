@@ -1,7 +1,10 @@
-"""Workarounds for bugs in the pinned pyhon-revived release (0.19.6).
+"""Workarounds for bugs in the pinned pyhon-revived release (0.20.2).
 
 Re-check each one when bumping pyhon-revived.
 """
+
+# The fixes replace private pyhon methods
+# pylint: disable=protected-access
 
 from typing import Any
 

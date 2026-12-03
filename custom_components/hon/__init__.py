@@ -1,8 +1,10 @@
 import logging
 from contextlib import suppress
+from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 
+import awscrt
 from aiohttp import ClientError
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
@@ -30,18 +32,32 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from pyhon import Hon
 from pyhon.exceptions import HonAuthenticationError
 
-from . import pyhon_fixes
-from .const import DOMAIN, PLATFORMS, MOBILE_ID, CONF_REFRESH_TOKEN
+from . import pyhon_fixes, wine_cellar
+from .const import (
+    CONF_INTEGRATION,
+    CONF_REFRESH_TOKEN,
+    DOMAIN,
+    INTEGRATION,
+    MOBILE_ID,
+    PLATFORMS,
+)
 from .export import HonDataArchiveView
 
 _LOGGER = logging.getLogger(__name__)
 
-CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+# pyhon logs every record twice; the HA log gets only the anonymized pyhon_ha copy.
+# The NullHandler stops Python's last-resort handler printing raw records to stderr.
+logging.getLogger("pyhon").addHandler(logging.NullHandler())
+logging.getLogger("pyhon").propagate = False
+logging.getLogger("pyhon_ha").propagate = True
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)  # pylint: disable=invalid-name
 
 # Home Assistant 2026.11 renamed the climate temperature properties to
 # native_*, and older versions don't know the new names
 MIN_HA_VERSION = (2026, 11)
 UNSUPPORTED_HA_ISSUE = "unsupported_home_assistant"
+ISSUE_RESTART_REQUIRED = "restart_required"
 
 # 0.19.2.1 and 0.19.2.2 read the probe battery and signal from the probe in
 # use, which reports 0 and -128 while the probe sits in its holder
@@ -64,8 +80,32 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
+async def check_awscrt_version(hass: HomeAssistant) -> None:
+    # HA upgrades awscrt when installing pyhon after another integration
+    # (e.g. cloud via botocore) has already loaded the old binary
+    loaded = awscrt.__version__
+    installed = await hass.async_add_executor_job(version, "awscrt")
+    if loaded == installed:
+        ir.async_delete_issue(hass, DOMAIN, ISSUE_RESTART_REQUIRED)
+        return
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        ISSUE_RESTART_REQUIRED,
+        is_fixable=False,
+        severity=ir.IssueSeverity.ERROR,
+        translation_key=ISSUE_RESTART_REQUIRED,
+        translation_placeholders={"loaded": loaded, "installed": installed},
+    )
+    raise ConfigEntryError(
+        f"awscrt {installed} was installed while {loaded} was already loaded, "
+        "restart Home Assistant"
+    )
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     check_ha_version(hass)
+    await check_awscrt_version(hass)
     # A dedicated session keeps the hOn login cookies out of the shared one.
     # Home Assistant detaches it when the entry is unloaded.
     session = aiohttp_client.async_create_clientsession(hass)
@@ -89,29 +129,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             f"Cannot connect to hOn ({type(error).__name__})"
         ) from None
 
-    # Save the new refresh token
+    # Save the new refresh token; entries created before the marker get it here
     hass.config_entries.async_update_entry(
-        entry, data={**entry.data, CONF_REFRESH_TOKEN: hon.api.auth.refresh_token}
+        entry,
+        data={
+            **entry.data,
+            CONF_REFRESH_TOKEN: hon.api.auth.refresh_token,
+            CONF_INTEGRATION: INTEGRATION,
+        },
     )
 
     coordinator: DataUpdateCoordinator[dict[str, Any]] = DataUpdateCoordinator(
         hass, _LOGGER, config_entry=entry, name=DOMAIN
     )
 
-    @callback
-    def async_update(data: Any) -> None:
-        for appliance in hon.appliances:
-            # pyhon works out programName, active and pause from the status
-            # only when it polls, and this integration gets MQTT updates only
-            if extra := getattr(appliance, "_extra", None):
-                with suppress(KeyError, ValueError):  # a status pyhon can't read
-                    extra.attributes(appliance.attributes)
-        coordinator.async_set_updated_data(data)
-
     def notify(data: Any) -> None:
         # pyhon calls this from the MQTT client thread
         with suppress(RuntimeError):  # the event loop is closed on shutdown
-            hass.loop.call_soon_threadsafe(async_update, data)
+            hass.loop.call_soon_threadsafe(coordinator.async_set_updated_data, data)
 
     hon.subscribe_updates(notify)
 
@@ -126,6 +161,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     )
 
     await async_migrate_entities(hass, entry)
+    wine_cellar.async_prepare_devices(hass, entry, hon.appliances)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     return True
@@ -136,7 +172,7 @@ def check_ha_version(hass: HomeAssistant) -> None:
     if (MAJOR_VERSION, MINOR_VERSION) >= MIN_HA_VERSION:
         ir.async_delete_issue(hass, DOMAIN, UNSUPPORTED_HA_ISSUE)
         return
-    required = "{}.{}.0".format(*MIN_HA_VERSION)
+    required = f"{MIN_HA_VERSION[0]}.{MIN_HA_VERSION[1]}.0"
     ir.async_create_issue(
         hass,
         DOMAIN,
@@ -194,7 +230,7 @@ async def async_close_hon(hon: Hon) -> None:
     """Stop the MQTT connection and close the hOn API handlers."""
     hon.subscribe_updates(lambda _: None)
     # Hon.close() leaves the MQTT client and its reconnect watchdog running
-    # (pyhon-revived 0.19.2 to 0.19.6), so each reload used to add another connection
+    # (pyhon-revived 0.19.2 to 0.20.2), so each reload used to add another connection
     if (mqtt := getattr(hon, "_mqtt_client", None)) is not None:
         if (watchdog := getattr(mqtt, "_watchdog_task", None)) is not None:
             watchdog.cancel()

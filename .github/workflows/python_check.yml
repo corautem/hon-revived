@@ -20,7 +20,7 @@ jobs:
       matrix:
         # Oldest release in hacs.json and the current one. pytest-homeassistant
         # is released with Home Assistant and pins the release of the same number.
-        home-assistant: ["2026.11.0", "2026.11.2"]
+        home-assistant: ["2026.11.0", "2026.12.0"]
 
     steps:
       - name: Check out repository
@@ -41,16 +41,17 @@ jobs:
           python -m pip install "pytest-homeassistant==$HOME_ASSISTANT" \
             -r requirements.txt -r requirements_dev.txt
 
-      - name: Check black style
-        run: black --check .
+      - name: Check formatting with ruff
+        run: ruff format --check
 
-      - name: Lint with flake8
-        run: |
-          # Syntax errors, undefined names and unused imports or variables
-          flake8 . --count --select=E9,F63,F7,F82,F401,F811,F841 --show-source --statistics
+      - name: Lint with ruff
+        run: ruff check
 
       - name: Type check with mypy
         run: mypy -p custom_components.hon
+
+      - name: Analyse the code with pylint
+        run: pylint $(git ls-files 'custom_components/*.py' 'tests/*.py')
 
       - name: Run tests
         run: python -m pytest

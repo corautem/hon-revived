@@ -1,341 +1,128 @@
-"""Tests for hOn sensor and binary sensor entities."""
-
-from unittest.mock import MagicMock
+from dataclasses import replace
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
-from homeassistant.const import PERCENTAGE, STATE_OFF, STATE_ON, STATE_UNKNOWN
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_registry as er
-from pyhon.appliances.ov import Appliance as OvenAppliance
-from pyhon.attributes import HonAttribute
-from pyhon.parameter.program import HonParameterProgram
-from pytest_homeassistant.common import MockConfigEntry
+from pyhon.parameter.fixed import HonParameterFixed
 
 from custom_components.hon.const import DOMAIN
-
-from .conftest import FakeAppliance, FakeHon
-
-
-async def setup_integration(hass: HomeAssistant, entry: MockConfigEntry) -> None:
-    entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
-
-
-async def push_update(hass: HomeAssistant, fake_hon: FakeHon) -> None:
-    assert fake_hon.notify is not None
-    fake_hon.notify(None)
-    # One loop pass runs the coordinator update, the next one the state
-    # write that schedule_update_ha_state() queues
-    await hass.async_block_till_done()
-    await hass.async_block_till_done()
-
-
-# Probe readings of an H6 ID25L5YTX, from its owner's "Show Device Info"
-PROBE_COOKING = {
-    "connectionStatusEmployedProbe1": 1,
-    "tempEmployedProbe1": 26,
-    "tempStatusEmployedProbe1": 0,
-    "chargeAvailableProbe1": 56,
-    "chargeEmployedProbe1": 56,
-    "signalAvailableProbe1": 73,
-    "signalEmployedProbe1": 73,
-}
-PROBE_IN_HOLDER = {
-    "connectionStatusEmployedProbe1": 0,
-    "tempEmployedProbe1": 0,
-    "tempStatusEmployedProbe1": 0,
-    "chargeAvailableProbe1": 56,
-    "chargeEmployedProbe1": 0,
-    "signalAvailableProbe1": 52,
-    "signalEmployedProbe1": -128,
-}
-
-
-@pytest.fixture
-def oven(appliances: list[FakeAppliance]) -> FakeAppliance:
-    oven = FakeAppliance("OV", dict(PROBE_COOKING))
-    appliances.append(oven)
-    return oven
-
-
-def enable_probe_signal(entity_registry: er.EntityRegistry) -> None:
-    """Register the signal sensor, which is disabled by default, as enabled."""
-    entity_registry.async_get_or_create(
-        "sensor",
-        DOMAIN,
-        "ov_testsignalAvailableProbe1",
-        suggested_object_id="ov_meat_probe_signal",
-    )
-
-
-async def test_probe_entities(
-    hass: HomeAssistant,
-    config_entry: MockConfigEntry,
-    fake_hon: FakeHon,
-    oven: FakeAppliance,
-    entity_registry: er.EntityRegistry,
-) -> None:
-    await setup_integration(hass, config_entry)
-
-    assert hass.states.get("binary_sensor.ov_meat_probe_connected").state == STATE_ON
-    battery = hass.states.get("sensor.ov_meat_probe_battery")
-    assert battery.state == "56"
-    assert battery.attributes["unit_of_measurement"] == PERCENTAGE
-    assert hass.states.get("sensor.ov_meat_probe_temperature").state == "26"
-
-    signal = entity_registry.async_get("sensor.ov_meat_probe_signal")
-    assert signal is not None
-    assert signal.disabled_by is er.RegistryEntryDisabler.INTEGRATION
-    assert signal.entity_category == "diagnostic"
-
-
-async def test_dropped_entities_are_removed(
-    hass: HomeAssistant,
-    config_entry: MockConfigEntry,
-    fake_hon: FakeHon,
-    oven: FakeAppliance,
-    entity_registry: er.EntityRegistry,
-) -> None:
-    config_entry.add_to_hass(hass)
-    for platform, unique_id in (
-        ("button", "ov_test_create_data_archive"),
-        ("binary_sensor", "ov_testtempStatusEmployedProbe1"),
-        ("binary_sensor", "ov_testconnectionStatusEmployedProbe1"),
-    ):
-        entity_registry.async_get_or_create(
-            platform, DOMAIN, unique_id, config_entry=config_entry
-        )
-    assert await hass.config_entries.async_setup(config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    assert not entity_registry.async_get_entity_id(
-        "binary_sensor", DOMAIN, "ov_testtempStatusEmployedProbe1"
-    )
-    for platform, unique_id in (
-        # Removed in 0.19.2.4, provided again since 0.19.2.5
-        ("button", "ov_test_create_data_archive"),
-        ("binary_sensor", "ov_testconnectionStatusEmployedProbe1"),
-    ):
-        assert entity_registry.async_get_entity_id(platform, DOMAIN, unique_id)
-
-
-async def test_probe_in_holder(
-    hass: HomeAssistant,
-    config_entry: MockConfigEntry,
-    fake_hon: FakeHon,
-    oven: FakeAppliance,
-    entity_registry: er.EntityRegistry,
-) -> None:
-    enable_probe_signal(entity_registry)
-    oven.data.update(PROBE_IN_HOLDER)
-    await setup_integration(hass, config_entry)
-
-    assert hass.states.get("sensor.ov_meat_probe_battery").state == "56"
-    signal = hass.states.get("sensor.ov_meat_probe_signal")
-    assert signal.state == "52"
-    assert "unit_of_measurement" not in signal.attributes
-    assert hass.states.get("sensor.ov_meat_probe_temperature").state == STATE_UNKNOWN
-    assert hass.states.get("binary_sensor.ov_meat_probe_connected").state == STATE_OFF
-
-    oven.data.update(PROBE_COOKING)
-    await push_update(hass, fake_hon)
-    assert hass.states.get("sensor.ov_meat_probe_signal").state == "73"
-    assert hass.states.get("sensor.ov_meat_probe_temperature").state == "26"
-    assert hass.states.get("binary_sensor.ov_meat_probe_connected").state == STATE_ON
-
-
-async def test_probe_not_paired_is_unknown(
-    hass: HomeAssistant,
-    config_entry: MockConfigEntry,
-    fake_hon: FakeHon,
-    oven: FakeAppliance,
-    entity_registry: er.EntityRegistry,
-) -> None:
-    enable_probe_signal(entity_registry)
-    # What hon-test-data ov_15146 reports with no probe paired
-    oven.data.update(chargeAvailableProbe1=0, signalAvailableProbe1=-128)
-    await setup_integration(hass, config_entry)
-
-    assert hass.states.get("sensor.ov_meat_probe_signal").state == STATE_UNKNOWN
-    assert hass.states.get("sensor.ov_meat_probe_battery").state == STATE_UNKNOWN
-
-
-async def test_probe_temperature_without_connection_status(
-    hass: HomeAssistant,
-    config_entry: MockConfigEntry,
-    fake_hon: FakeHon,
-    appliances: list[FakeAppliance],
-) -> None:
-    appliances.append(FakeAppliance("OV", {"tempEmployedProbe1": 0}))
-    await setup_integration(hass, config_entry)
-
-    assert hass.states.get("sensor.ov_meat_probe_temperature").state == "0"
-
-
-async def test_probe_sensors_keep_their_entity_ids(
-    hass: HomeAssistant,
-    config_entry: MockConfigEntry,
-    fake_hon: FakeHon,
-    oven: FakeAppliance,
-    entity_registry: er.EntityRegistry,
-) -> None:
-    # 0.19.2.1 and 0.19.2.2 used the "Employed" keys for battery and signal
-    config_entry.add_to_hass(hass)
-    for key, object_id in (
-        ("chargeEmployedProbe1", "ov_meat_probe_battery"),
-        ("signalEmployedProbe1", "ov_meat_probe_signal"),
-    ):
-        entity_registry.async_get_or_create(
-            "sensor",
-            DOMAIN,
-            f"ov_test{key}",
-            suggested_object_id=object_id,
-            config_entry=config_entry,
-        )
-    assert await hass.config_entries.async_setup(config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    battery = entity_registry.async_get("sensor.ov_meat_probe_battery")
-    assert battery.unique_id == "ov_testchargeAvailableProbe1"
-    signal = entity_registry.async_get("sensor.ov_meat_probe_signal")
-    assert signal.unique_id == "ov_testsignalAvailableProbe1"
-    assert hass.states.get("sensor.ov_meat_probe_battery").state == "56"
-    assert hass.states.get("sensor.ov_meat_probe_signal").state == "73"
-    assert entity_registry.async_get("sensor.ov_meat_probe_battery_2") is None
-
-
-async def test_probe_migration_leaves_taken_ids(
-    hass: HomeAssistant,
-    config_entry: MockConfigEntry,
-    fake_hon: FakeHon,
-    oven: FakeAppliance,
-    entity_registry: er.EntityRegistry,
-) -> None:
-    # Both IDs exist after downgrading from 0.19.2.3 and upgrading again
-    config_entry.add_to_hass(hass)
-    for key in ("chargeEmployedProbe1", "chargeAvailableProbe1"):
-        entity_registry.async_get_or_create(
-            "sensor", DOMAIN, f"ov_test{key}", config_entry=config_entry
-        )
-    assert await hass.config_entries.async_setup(config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    assert entity_registry.async_get_entity_id(
-        "sensor", DOMAIN, "ov_testchargeEmployedProbe1"
-    )
-    battery = entity_registry.async_get_entity_id(
-        "sensor", DOMAIN, "ov_testchargeAvailableProbe1"
-    )
-    assert battery is not None
-    assert hass.states.get(battery).state == "56"
-
-
-async def test_unmapped_program_code_is_shown(
-    hass: HomeAssistant,
-    config_entry: MockConfigEntry,
-    fake_hon: FakeHon,
-    appliances: list[FakeAppliance],
-) -> None:
-    washer = FakeAppliance("WM", {"prCode": 999})
-    appliances.append(washer)
-    await setup_integration(hass, config_entry)
-
-    state = hass.states.get("sensor.wm_program_code")
-    assert state.state == "999"
-    assert "999" in state.attributes["options"]
-
-    washer.data["prCode"] = 115
-    await push_update(hass, fake_hon)
-    assert hass.states.get("sensor.wm_program_code").state == "cottons"
-
-
-async def test_empty_value_is_unknown(
-    hass: HomeAssistant,
-    config_entry: MockConfigEntry,
-    fake_hon: FakeHon,
-    oven: FakeAppliance,
-) -> None:
-    oven.data["tempEmployedProbe1"] = ""
-    await setup_integration(hass, config_entry)
-
-    assert hass.states.get("sensor.ov_meat_probe_temperature").state == STATE_UNKNOWN
-
-
-async def test_cycle_consumption_is_total_increasing(
-    hass: HomeAssistant,
-    config_entry: MockConfigEntry,
-    fake_hon: FakeHon,
-    appliances: list[FakeAppliance],
-) -> None:
-    data = {"currentElectricityUsed": 0.4, "currentWaterUsed": 12}
-    appliances.extend([FakeAppliance("WM", data), FakeAppliance("DW", data)])
-    await setup_integration(hass, config_entry)
-
-    consumption = [
-        state
-        for state in hass.states.async_all("sensor")
-        if state.attributes.get("device_class") in ("energy", "water", "volume")
-    ]
-    assert len(consumption) == 4
-    for state in consumption:
-        assert state.attributes["state_class"] == "total_increasing", state.entity_id
-
-
-async def test_fridge_zone_without_reading_is_unknown(
-    hass: HomeAssistant,
-    config_entry: MockConfigEntry,
-    fake_hon: FakeHon,
-    appliances: list[FakeAppliance],
-) -> None:
-    appliances.append(FakeAppliance("REF", {"tempZ1": -38, "tempZ2": -18}))
-    await setup_integration(hass, config_entry)
-
-    assert hass.states.get("sensor.ref_fridge_temperature").state == STATE_UNKNOWN
-    assert hass.states.get("sensor.ref_freezer_temperature").state == "-18"
-
-
-async def test_status_values_follow_mqtt_updates(
-    hass: HomeAssistant,
-    config_entry: MockConfigEntry,
-    fake_hon: FakeHon,
-    appliances: list[FakeAppliance],
-) -> None:
-    # pyhon sets programName and active when it polls; MQTT updates change
-    # prCode and onOffStatus only
-    parameters = {"prCode": HonAttribute("0"), "onOffStatus": HonAttribute("0")}
-    oven = FakeAppliance("OV", {"parameters": parameters})
-    oven.attributes = oven.data  # HonAppliance.get reads the attributes too
-    oven.settings["startProgram.program"] = MagicMock(
-        spec=HonParameterProgram, ids={5: "conventional"}, values=["conventional"]
-    )
-    oven._extra = OvenAppliance(oven)
-    oven._extra.attributes(oven.attributes)  # what pyhon does when it polls
-    appliances.append(oven)
-    await setup_integration(hass, config_entry)
-    assert hass.states.get("sensor.ov_program").state == "No Program"
-    assert oven.attributes["active"] is False
-
-    parameters["prCode"].update({"parNewVal": "5"})
-    parameters["onOffStatus"].update({"parNewVal": "1"})
-    await push_update(hass, fake_hon)
-    assert hass.states.get("sensor.ov_program").state == "conventional"
-    assert oven.attributes["active"] is True
-
-
-@pytest.mark.parametrize(
-    ("value", "state"), [("0", STATE_OFF), ("1", STATE_ON), ("2", STATE_ON)]
+from custom_components.hon.sensor import HonConfigSensorEntity, HonSensorEntity
+from custom_components.hon.sensor_descriptions import (
+    SENSORS,
+    HonConfigSensorEntityDescription,
+    HonSensorEntityDescription,
 )
-async def test_oven_preheat(
-    hass: HomeAssistant,
-    config_entry: MockConfigEntry,
-    fake_hon: FakeHon,
-    appliances: list[FakeAppliance],
-    value: str,
-    state: str,
-) -> None:
-    parameters = {"preheatStatus": HonAttribute(value)}
-    appliances.append(FakeAppliance("OV", {"attributes": {"parameters": parameters}}))
-    await setup_integration(hass, config_entry)
 
-    assert hass.states.get("binary_sensor.ov_pre_heat").state == state
+
+def description(cls: type, key: str, **changes: Any) -> Any:
+    """A washing machine sensor description with the given fields changed."""
+    found = next(
+        description
+        for description in SENSORS["WM"]
+        if isinstance(description, cls) and description.key == key
+    )
+    return replace(found, **changes)
+
+
+def device(**attributes: Any) -> Any:
+    return SimpleNamespace(unique_id="test", get=attributes.get, settings={})
+
+
+def entity(cls: type, appliance: Any, entity_description: Any) -> Any:
+    hass = SimpleNamespace(data={DOMAIN: {"test": {"coordinator": None, "hon": None}}})
+    return cls(hass, SimpleNamespace(unique_id="test"), appliance, entity_description)
+
+
+def test_sensor_reports_the_attribute_without_value_fn() -> None:
+    sensor_description = description(HonSensorEntityDescription, "totalWashCycle")
+    sensor = entity(HonSensorEntity, device(totalWashCycle=42), sensor_description)
+    assert sensor.native_value == 42
+
+
+def test_sensor_value_fn_replaces_the_attribute() -> None:
+    sensor_description = description(
+        HonSensorEntityDescription,
+        "totalWashCycle",
+        value_fn=lambda appliance: appliance.get("totalWashCycle") * 2,
+    )
+    sensor = entity(HonSensorEntity, device(totalWashCycle=42), sensor_description)
+    assert sensor.native_value == 84
+
+
+def test_sensor_attributes_fn_sets_state_attributes() -> None:
+    sensor_description = description(
+        HonSensorEntityDescription,
+        "totalWashCycle",
+        attributes_fn=lambda appliance: {"raw": appliance.get("prCode")},
+    )
+    sensor = entity(
+        HonSensorEntity, device(totalWashCycle=42, prCode=7), sensor_description
+    )
+    assert sensor.native_value == 42
+    assert sensor.extra_state_attributes == {"raw": 7}
+
+
+RAW_CODES = [
+    *(
+        (profile, "machMode", "machMode", "raw_machine_mode")
+        for profile in ("WM", "WD", "TD", "DW", "AC", "HO")
+    ),
+    *(
+        (profile, "programName", "prCode", "raw_program_code")
+        for profile in ("WM", "WD", "TD", "OV", "IH", "DW", "WC")
+    ),
+    *(
+        (profile, "prPhase", "prPhase", "raw_program_phase")
+        for profile in ("WM", "WD", "TD", "DW")
+    ),
+]
+
+
+@pytest.mark.parametrize(("profile", "key", "code", "attribute"), RAW_CODES)
+def test_sensor_raw_code_attribute_follows_updates(
+    profile: str, key: str, code: str, attribute: str
+) -> None:
+    sensor_description = next(
+        description
+        for description in SENSORS[profile]
+        if isinstance(description, HonSensorEntityDescription)
+        and description.key == key
+    )
+    attributes = {key: 1, code: 1}
+    appliance = device()
+    appliance.get = attributes.get
+    appliance.settings["startProgram.program"] = SimpleNamespace(values=["cotton"])
+    sensor = entity(HonSensorEntity, appliance, sensor_description)
+    assert sensor.extra_state_attributes == {attribute: 1}
+    attributes[code] = 7
+    sensor._handle_coordinator_update(update=False)  # pylint: disable=protected-access
+    assert sensor.extra_state_attributes == {attribute: 7}
+
+
+def test_air_conditioner_program_sensor_has_no_raw_code() -> None:
+    # None of the air conditioners in hon-test-data reports prCode
+    sensor_description = next(
+        description for description in SENSORS["AC"] if description.key == "programName"
+    )
+    assert sensor_description.attributes_fn is None
+
+
+def config_sensor(value_fn: Any = None) -> HonConfigSensorEntity:
+    key = "startProgram.liquidDetergentDose"
+    appliance = device()
+    appliance.settings[key] = HonParameterFixed(
+        "liquidDetergentDose", {"typology": "fixed", "fixedValue": "3"}, "x"
+    )
+    sensor_description = description(
+        HonConfigSensorEntityDescription, key, value_fn=value_fn
+    )
+    return entity(HonConfigSensorEntity, appliance, sensor_description)
+
+
+def test_config_sensor_reports_the_setting_without_value_fn() -> None:
+    assert config_sensor().native_value == "3"
+
+
+def test_config_sensor_value_fn_gets_the_setting() -> None:
+    sensor = config_sensor(lambda setting: int(setting.value) * 25)
+    assert sensor.native_value == 75

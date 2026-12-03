@@ -1,160 +1,233 @@
-"""Tests for hOn climate entities."""
-
+import importlib
+import json
+import sys
+from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
-from homeassistant.core import HomeAssistant, State
-from homeassistant.helpers import entity_registry as er
-from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
-from pyhon.parameter.enum import HonParameterEnum
+from homeassistant.components.climate.const import HVACMode
+from homeassistant.core import HomeAssistant
+from pyhon.appliance import HonAppliance
+from pyhon.connection.api import TestAPI as FakeAPI
 from pyhon.parameter.range import HonParameterRange
-from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.hon.climate import HonACClimateEntity, HonClimateEntity
+from custom_components.hon.climate import (
+    CLIMATES,
+    HonACClimateEntity,
+    HonClimateEntity,
+)
 from custom_components.hon.const import DOMAIN
 
-from .conftest import FakeAppliance, FakeHon
-
-# Renamed with a native_ prefix in Home Assistant 2026.11; the old names
-# stop working in 2027.11
-DEPRECATED = {
-    "current_temperature",
-    "target_temperature",
-    "target_temperature_high",
-    "target_temperature_low",
-    "temperature_unit",
-}
+ENTITIES = [
+    pytest.param(
+        HonACClimateEntity, CLIMATES["AC"][0], "tempSel", "tempIndoor", id="AC"
+    ),
+    pytest.param(
+        HonClimateEntity, CLIMATES["OV"][0], "settings.tempSel", "temp", id="OV"
+    ),
+]
 
 
-def temperature_range(key: str, minimum: str, maximum: str) -> HonParameterRange:
-    return HonParameterRange(
-        key,
-        {"minimumValue": minimum, "maximumValue": maximum, "incrementValue": "1"},
-        "parameters",
-    )
-
-
-def choice(key: str, values: list[str]) -> HonParameterEnum:
-    return HonParameterEnum(key, {"enumValues": values}, "parameters")
-
-
-def make_fridge() -> FakeAppliance:
-    fridge = FakeAppliance(
-        "REF", {"tempSelZ1": 4, "tempZ1": 5, "settings": {"tempSelZ1": 4}}
-    )
-    fridge.settings["settings.tempSelZ1"] = temperature_range("tempSelZ1", "2", "8")
-    fridge.available_settings.append("settings.tempSelZ1")
-    fridge.commands["startProgram"] = SimpleNamespace(categories={})
-    fridge.commands["settings"] = MagicMock(send=AsyncMock())
-    return fridge
-
-
-def make_air_conditioner() -> FakeAppliance:
-    air_conditioner = FakeAppliance(
-        "AC",
-        {
-            "tempSel": 22,
-            "tempIndoor": 24.5,
-            "onOffStatus": 1,
-            "machMode": 1,
-            "windSpeed": 3,
-            "windDirectionHorizontal": 0,
-            "windDirectionVertical": 5,
+def create_entity(
+    hass: HomeAssistant, entity_class: Any, description: Any, data: dict[str, Any]
+) -> Any:
+    temperature = MagicMock(spec=HonParameterRange, min=16, max=30, step=1)
+    device = SimpleNamespace(
+        unique_id="test",
+        get=data.get,
+        settings={
+            "settings.tempSel": temperature,
+            "settings.machMode": SimpleNamespace(values=["0"]),
+            "startProgram.program": SimpleNamespace(values=[]),
         },
+        commands={"startProgram": SimpleNamespace(categories={})},
     )
-    air_conditioner.settings["settings.tempSel"] = temperature_range(
-        "tempSel", "16", "30"
-    )
-    air_conditioner.settings["settings.machMode"] = choice("machMode", ["0", "1"])
-    air_conditioner.settings["startProgram.program"] = choice(
-        "program", ["iot_auto", "iot_cool"]
-    )
-    air_conditioner.settings["settings.windSpeed"] = choice(
-        "windSpeed", ["1", "2", "3"]
-    )
-    air_conditioner.commands["settings"] = MagicMock(send=AsyncMock())
-    return air_conditioner
+    hass.data[DOMAIN] = {"test": {"coordinator": None, "hon": None}}
+    entry = SimpleNamespace(unique_id="test")
+    entity = entity_class(hass, entry, device, description)
+    entity.hass = hass
+    return entity
 
 
-async def set_up(
-    hass: HomeAssistant, config_entry: MockConfigEntry, unique_id: str
-) -> State:
-    config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(config_entry.entry_id)
-    await hass.async_block_till_done()
-    entity_id = er.async_get(hass).async_get_entity_id("climate", DOMAIN, unique_id)
-    assert entity_id is not None
-    state = hass.states.get(entity_id)
-    assert state is not None
-    return state
+def test_import_without_deprecation_warnings(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    name = "custom_components.hon.climate"
+    monkeypatch.delitem(sys.modules, name)
+    importlib.import_module(name)
+    assert not caplog.records
 
 
-@pytest.mark.parametrize("entity_class", [HonACClimateEntity, HonClimateEntity])
-def test_no_deprecated_temperature_names(entity_class: type) -> None:
-    names = DEPRECATED | {f"_attr_{name}" for name in DEPRECATED}
-    for klass in entity_class.__mro__:
-        if klass.__module__.startswith("custom_components."):
-            assert names.isdisjoint(vars(klass)), klass
-
-
-async def test_fridge_temperatures(
+@pytest.mark.parametrize(("entity_class", "description", "target", "current"), ENTITIES)
+async def test_temperatures(
     hass: HomeAssistant,
-    config_entry: MockConfigEntry,
-    fake_hon: FakeHon,
-    appliances: list[FakeAppliance],
     caplog: pytest.LogCaptureFixture,
+    entity_class: Any,
+    description: Any,
+    target: str,
+    current: str,
 ) -> None:
-    appliances.append(make_fridge())
-    state = await set_up(hass, config_entry, "ref_testsettings.tempSelZ1")
+    caplog.clear()
+    data = {
+        target: 24.0,
+        current: 21.5,
+        "windSpeed": 1,
+        "windDirectionHorizontal": 0,
+        "windDirectionVertical": 0,
+    }
+    entity = create_entity(hass, entity_class, description, data)
+    assert entity.state_attributes["temperature"] == 24.0
+    assert entity.state_attributes["current_temperature"] == 21.5
 
-    assert state.state == "cool"
-    assert state.attributes["temperature"] == 4
-    assert state.attributes["current_temperature"] == 5
-    assert state.attributes["temperature_unit"] == "°C"
-    assert state.attributes["min_temp"] == 2
-    assert state.attributes["max_temp"] == 8
-    assert "deprecated" not in caplog.text
+    data[target] = 25.0
+    data[current] = None
+    assert entity.state_attributes["temperature"] == 25.0
+    assert entity.state_attributes["current_temperature"] is None
+    assert not [r for r in caplog.records if r.levelname == "WARNING"]
 
 
-async def test_fridge_temperatures_in_fahrenheit(
-    hass: HomeAssistant,
-    config_entry: MockConfigEntry,
-    fake_hon: FakeHon,
-    appliances: list[FakeAppliance],
+def fixed(value: str) -> dict[str, Any]:
+    return {"typology": "fixed", "mandatory": 1, "fixedValue": value}
+
+
+def enum(values: list[int], default: str) -> dict[str, Any]:
+    return {
+        "typology": "enum",
+        "mandatory": 1,
+        "enumValues": values,
+        "defaultValue": default,
+    }
+
+
+def temp_sel() -> dict[str, Any]:
+    return {
+        "typology": "range",
+        "mandatory": 1,
+        "minimumValue": "16",
+        "maximumValue": "30",
+        "incrementValue": "1",
+        "defaultValue": "22",
+    }
+
+
+def command(on_off: str, mach_mode: Any, wind_speed: Any) -> dict[str, Any]:
+    return {
+        "description": "",
+        "protocolType": "",
+        "parameters": {
+            "onOffStatus": fixed(on_off),
+            "machMode": mach_mode,
+            "windSpeed": wind_speed,
+            "tempSel": temp_sel(),
+        },
+    }
+
+
+@pytest.fixture(name="sent")
+def fixture_sent(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, Any]]]:
+    sent: list[tuple[str, dict[str, Any]]] = []
+
+    async def send_command(
+        _api: Any, _appliance: Any, name: str, parameters: Any, *_args: Any
+    ) -> bool:
+        sent.append((name, dict(parameters)))
+        return True
+
+    monkeypatch.setattr(FakeAPI, "send_command", send_command)
+    return sent
+
+
+@pytest.fixture(name="climate")
+async def fixture_climate(hass: HomeAssistant, tmp_path: Path) -> HonACClimateEntity:
+    all_modes = enum([0, 1, 2, 4, 6], "0")
+    all_speeds = enum([1, 2, 3, 5], "5")
+    commands = {
+        "settings": {"setParameters": command("1", all_modes, all_speeds)},
+        "startProgram": {
+            "PROGRAMS.AC.IOT_HEAT": command("1", fixed("4"), all_speeds),
+            "PROGRAMS.AC.IOT_FAN": command("1", fixed("6"), enum([1, 2, 3], "3")),
+        },
+        "stopProgram": command("0", all_modes, all_speeds),
+    }
+    state = {"onOffStatus": "1", "machMode": "4", "windSpeed": "5", "tempSel": "25"}
+    parameters = {name: {"parNewVal": value} for name, value in state.items()}
+    data = tmp_path / "ac_1"
+    data.mkdir()
+    (data / "commands.json").write_text(json.dumps(commands))
+    attributes = {"shadow": {"parameters": parameters}}
+    (data / "attributes.json").write_text(json.dumps(attributes))
+    info = {"applianceTypeName": "AC", "applianceModelId": 1, "nickName": "AC"}
+    device = HonAppliance(FakeAPI(tmp_path), info)
+    await device.load_commands()
+    await device.load_attributes()
+    device.sync_params_to_command("settings")
+    hass.data[DOMAIN] = {"test": {"coordinator": MagicMock(), "hon": None}}
+    entry: Any = SimpleNamespace(unique_id="test")
+    entity = HonACClimateEntity(hass, entry, device, CLIMATES["AC"][0])
+    entity.hass = hass
+    entity.schedule_update_ha_state = MagicMock()  # type: ignore[method-assign]
+    return entity
+
+
+@pytest.mark.parametrize("hvac_mode", [True, False])
+async def test_turn_off_keeps_settings(
+    climate: HonACClimateEntity,
+    sent: list[tuple[str, dict[str, Any]]],
+    hvac_mode: bool,
 ) -> None:
-    # The fridge reports Celsius; Home Assistant converts to the user's units
-    hass.config.units = US_CUSTOMARY_SYSTEM
-    appliances.append(make_fridge())
-    state = await set_up(hass, config_entry, "ref_testsettings.tempSelZ1")
+    if hvac_mode:
+        await climate.async_set_hvac_mode(HVACMode.OFF)
+    else:
+        await climate.async_turn_off()
+    parameters = {
+        "onOffStatus": "0",
+        "machMode": "4",
+        "windSpeed": "5",
+        "tempSel": "25",
+    }
+    assert sent == [("stopProgram", parameters)]
+    assert climate.hvac_mode == HVACMode.OFF
 
-    assert state.attributes["temperature"] == 39
-    assert state.attributes["current_temperature"] == 41
-    assert state.attributes["temperature_unit"] == "°F"
 
-
-async def test_air_conditioner_temperatures(
-    hass: HomeAssistant,
-    config_entry: MockConfigEntry,
-    fake_hon: FakeHon,
-    appliances: list[FakeAppliance],
-    caplog: pytest.LogCaptureFixture,
+async def test_turn_on_keeps_settings(
+    climate: HonACClimateEntity, sent: list[tuple[str, dict[str, Any]]]
 ) -> None:
-    air_conditioner = make_air_conditioner()
-    appliances.append(air_conditioner)
-    state = await set_up(hass, config_entry, "ac_testsettings")
+    await climate.async_turn_off()
+    await climate.async_turn_on()
+    parameters = {
+        "onOffStatus": "1",
+        "machMode": "4",
+        "windSpeed": "5",
+        "tempSel": "25",
+    }
+    assert sent[1] == ("settings", parameters)
+    assert climate.hvac_mode == HVACMode.HEAT
 
-    assert state.state == "cool"
-    assert state.attributes["temperature"] == 22
-    assert state.attributes["current_temperature"] == 24.5
-    assert state.attributes["temperature_unit"] == "°C"
 
-    await hass.services.async_call(
-        "climate",
-        "set_temperature",
-        {"entity_id": state.entity_id, "temperature": 21},
-        blocking=True,
-    )
-    assert air_conditioner.settings["settings.tempSel"].value == 21
-    air_conditioner.commands["settings"].send.assert_awaited_once()
-    assert "deprecated" not in caplog.text
+async def test_mode_keeps_only_allowed_settings(
+    climate: HonACClimateEntity, sent: list[tuple[str, dict[str, Any]]]
+) -> None:
+    await climate.async_set_hvac_mode(HVACMode.FAN_ONLY)
+    parameters = {
+        "onOffStatus": "1",
+        "machMode": "6",
+        "windSpeed": "3",
+        "tempSel": "25",
+    }
+    assert sent == [("settings", parameters)]
+
+
+async def test_mode_after_preset(
+    climate: HonACClimateEntity, sent: list[tuple[str, dict[str, Any]]]
+) -> None:
+    await climate.async_set_preset_mode("iot_fan")
+    await climate.async_set_hvac_mode(HVACMode.HEAT)
+    parameters = {
+        "onOffStatus": "1",
+        "machMode": "4",
+        "windSpeed": "3",
+        "tempSel": "22",
+    }
+    assert sent[1] == ("settings", parameters)

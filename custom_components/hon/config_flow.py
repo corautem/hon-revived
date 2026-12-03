@@ -10,7 +10,7 @@ from homeassistant.helpers import aiohttp_client
 from pyhon.connection.api import HonAPI
 from pyhon.exceptions import HonAuthenticationError
 
-from .const import CONF_REFRESH_TOKEN, DOMAIN, MOBILE_ID
+from .const import CONF_INTEGRATION, CONF_REFRESH_TOKEN, DOMAIN, INTEGRATION, MOBILE_ID
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -39,6 +39,7 @@ class HonFlowHandler(ConfigFlow, domain=DOMAIN):
                     data={
                         CONF_EMAIL: user_input[CONF_EMAIL],
                         CONF_PASSWORD: user_input[CONF_PASSWORD],
+                        CONF_INTEGRATION: INTEGRATION,
                     },
                 )
             errors["base"] = error

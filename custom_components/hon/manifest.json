@@ -1,6 +1,7 @@
 {
   "domain": "hon",
   "name": "Haier hOn Revived",
+  "categories": ["appliances_cleaning", "climate.heat_pumps_air_conditioning"],
   "codeowners": [
     "@corautem"
   ],
@@ -13,10 +14,10 @@
   "iot_class": "cloud_push",
   "issue_tracker": "https://github.com/corautem/hon-revived/issues",
   "loggers": [
-    "pyhon"
+    "pyhon_ha"
   ],
   "requirements": [
-    "pyhon-revived==0.19.6"
+    "pyhon-revived==0.20.2"
   ],
-  "version": "0.19.7.1"
+  "version": "0.20.0.1"
 }

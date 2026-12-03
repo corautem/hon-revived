@@ -1,5 +1,7 @@
 """Tests for the anonymized exports and the data archive download."""
 
+# pylint: disable=consider-using-with,too-many-locals,too-many-positional-arguments
+
 import io
 import json
 import re

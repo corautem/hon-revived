@@ -1,70 +1,163 @@
-"""Tests for hOn control switches."""
+from dataclasses import replace
+from types import SimpleNamespace
+from typing import Any
 
-from unittest.mock import AsyncMock, MagicMock
-
-from homeassistant.core import HomeAssistant, State
-from homeassistant.helpers import entity_registry as er
-from pytest_homeassistant.common import MockConfigEntry
+import pytest
+from pyhon.parameter.base import HonParameter
+from pyhon.parameter.enum import HonParameterEnum
+from pyhon.parameter.fixed import HonParameterFixed
+from pyhon.parameter.range import HonParameterRange
 
 from custom_components.hon.const import DOMAIN
+from custom_components.hon.switch import (
+    SWITCHES,
+    HonConfigSwitchEntity,
+    HonConfigSwitchEntityDescription,
+    HonControlSwitchEntity,
+    HonControlSwitchEntityDescription,
+)
 
-from .conftest import FakeAppliance, FakeHon
-
-
-def with_commands(appliance: FakeAppliance) -> FakeAppliance:
-    appliance.sync_command = MagicMock()  # type: ignore[attr-defined]
-    for name in ("startProgram", "stopProgram"):
-        appliance.commands[name] = MagicMock(send=AsyncMock(), settings={})
-    return appliance
-
-
-async def set_up(
-    hass: HomeAssistant, config_entry: MockConfigEntry, unique_id: str
-) -> State:
-    config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(config_entry.entry_id)
-    await hass.async_block_till_done()
-    entity_id = er.async_get(hass).async_get_entity_id("switch", DOMAIN, unique_id)
-    assert entity_id is not None
-    state = hass.states.get(entity_id)
-    assert state is not None
-    return state
+APPLIANCE_TYPES = ["WM", "TD", "WD"]
 
 
-async def call(hass: HomeAssistant, service: str, entity_id: str) -> None:
-    await hass.services.async_call(
-        "switch", service, {"entity_id": entity_id}, blocking=True
+def cycle_switch(appliance_type: str, **data: Any) -> HonControlSwitchEntity:
+    """Create the cycle switch of an appliance reporting the given data."""
+    description = next(
+        description
+        for description in SWITCHES[appliance_type]
+        if isinstance(description, HonControlSwitchEntityDescription)
+        and description.key == "active"
+    )
+    device = SimpleNamespace(unique_id="test", get=data.get)
+    hass = SimpleNamespace(data={DOMAIN: {"test": {"coordinator": None, "hon": None}}})
+    entry = SimpleNamespace(unique_id="test")
+    return HonControlSwitchEntity(hass, entry, device, description)
+
+
+@pytest.mark.parametrize("appliance_type", APPLIANCE_TYPES)
+@pytest.mark.parametrize("mach_mode", [2, 3, 4, 5, 9])
+def test_on_during_cycle(appliance_type: str, mach_mode: int) -> None:
+    assert cycle_switch(appliance_type, machMode=mach_mode, active=False).is_on is True
+
+
+@pytest.mark.parametrize("appliance_type", APPLIANCE_TYPES)
+@pytest.mark.parametrize("mach_mode", [1, 7])
+def test_off_outside_cycle_despite_active_flag(
+    appliance_type: str, mach_mode: int
+) -> None:
+    assert cycle_switch(appliance_type, machMode=mach_mode, active=True).is_on is False
+
+
+@pytest.mark.parametrize("appliance_type", APPLIANCE_TYPES)
+@pytest.mark.parametrize("active", [True, False])
+def test_follows_active_flag_without_mach_mode(
+    appliance_type: str, active: bool
+) -> None:
+    assert cycle_switch(appliance_type, active=active).is_on is active
+
+
+def config_switch(
+    setting: HonParameter, only_when_adjustable: bool = True
+) -> HonConfigSwitchEntity:
+    """Create a config switch whose setting in the selected program is given."""
+    key = "startProgram.prewash"
+    description = next(
+        description
+        for description in SWITCHES["WM"]
+        if isinstance(description, HonConfigSwitchEntityDescription)
+        and description.key == key
+    )
+    description = replace(description, only_when_adjustable=only_when_adjustable)
+    device = SimpleNamespace(unique_id="test", settings={key: setting})
+    coordinator = SimpleNamespace(
+        last_update_success=True, async_set_updated_data=lambda data: None
+    )
+    hass = SimpleNamespace(
+        data={DOMAIN: {"test": {"coordinator": coordinator, "hon": None}}}
+    )
+    entity = HonConfigSwitchEntity(
+        hass, SimpleNamespace(unique_id="test"), device, description
+    )
+    entity.schedule_update_ha_state = lambda *args, **kwargs: None  # type: ignore[method-assign]
+    return entity
+
+
+def adjustable_setting() -> HonParameterRange:
+    return HonParameterRange(
+        "prewash",
+        {
+            "typology": "range",
+            "minimumValue": "0",
+            "maximumValue": "1",
+            "incrementValue": "1",
+            "defaultValue": "0",
+        },
+        "parameters",
     )
 
 
-async def test_washer_switch_follows_mach_mode(
-    hass: HomeAssistant,
-    config_entry: MockConfigEntry,
-    fake_hon: FakeHon,
-    appliances: list[FakeAppliance],
+def fixed_settings() -> list[HonParameter]:
+    """Settings the selected program does not let the user change."""
+    return [
+        HonParameterFixed("prewash", {"typology": "fixed", "fixedValue": "0"}, "x"),
+        HonParameterFixed("prewash", {"typology": "fixed", "fixedValue": "1"}, "x"),
+        HonParameter("prewash", {}, "x"),
+        HonParameterEnum(
+            "prewash", {"typology": "enum", "enumValues": "1", "defaultValue": "1"}, "x"
+        ),
+        HonParameterRange(
+            "prewash",
+            {"typology": "range", "minimumValue": "1", "maximumValue": "1"},
+            "x",
+        ),
+    ]
+
+
+@pytest.mark.parametrize("only_when_adjustable", [True, False])
+async def test_adjustable_setting_is_available_and_toggles(
+    only_when_adjustable: bool,
 ) -> None:
-    # hOn keeps "active" set after the cycle ends; machMode 7 means it ended
-    washer = with_commands(FakeAppliance("WM", {"active": True, "machMode": 7}))
-    appliances.append(washer)
-    state = await set_up(hass, config_entry, "wm_testactive")
-    assert state.state == "off"
-
-    await call(hass, "turn_on", state.entity_id)
-    washer.commands["startProgram"].send.assert_awaited_once_with(False)
-    assert "active" not in washer.attributes  # the next status sets the state
+    switch = config_switch(adjustable_setting(), only_when_adjustable)
+    assert switch.available is True
+    await switch.async_turn_on()
+    assert switch.is_on is True
+    await switch.async_turn_off()
+    assert switch.is_on is False
 
 
-async def test_water_heater_power_uses_on_off_values(
-    hass: HomeAssistant,
-    config_entry: MockConfigEntry,
-    fake_hon: FakeHon,
-    appliances: list[FakeAppliance],
+@pytest.mark.parametrize("setting", fixed_settings())
+async def test_fixed_setting_is_unavailable_and_unchanged(
+    setting: HonParameter,
 ) -> None:
-    heater = with_commands(FakeAppliance("WH", {"onOffStatus": 1}))
-    appliances.append(heater)
-    state = await set_up(hass, config_entry, "wh_testonOffStatus")
-    assert state.state == "on"
+    value = setting.value
+    switch = config_switch(setting)
+    assert switch.available is False
+    await switch.async_turn_on()
+    await switch.async_turn_off()
+    assert setting.value == value
 
-    await call(hass, "turn_off", state.entity_id)
-    heater.commands["stopProgram"].send.assert_awaited_once_with(True)
-    assert heater.attributes["onOffStatus"] == 0
+
+async def test_fixed_setting_changes_without_opt_in() -> None:
+    # The hOn app sends autoDetergentStatus 1 although every program of a
+    # Hoover H7W (wm_1301) has it fixed at 0.
+    setting = HonParameterFixed("x", {"typology": "fixed", "fixedValue": "0"}, "x")
+    switch = config_switch(setting, only_when_adjustable=False)
+    assert switch.available is True
+    await switch.async_turn_on()
+    assert setting.value == "1"
+
+
+def test_washer_dryer_offers_dry_after_wash_only_when_adjustable() -> None:
+    by_type = {
+        appliance_type: {
+            description.key: description
+            for description in SWITCHES[appliance_type]
+            if isinstance(description, HonConfigSwitchEntityDescription)
+        }
+        for appliance_type in ("WM", "WD")
+    }
+    dry_after_wash = by_type["WD"]["startProgram.dryProgFlag"]
+    assert dry_after_wash.translation_key == "dry_after_wash"
+    # fixed 1 in drying programs and 0 in wool/silk/delicates: never override
+    assert dry_after_wash.only_when_adjustable is True
+    assert "startProgram.dryProgFlag" not in by_type["WM"]

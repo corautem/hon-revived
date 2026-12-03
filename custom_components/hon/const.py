@@ -9,6 +9,8 @@ from homeassistant.components.climate import (
 DOMAIN: str = "hon"
 MOBILE_ID: str = "homassistant"
 CONF_REFRESH_TOKEN = "refresh_token"
+CONF_INTEGRATION = "integration"
+INTEGRATION = "hon_revived"
 
 # Zone temperature some fridges report when no reading is available
 ZONE_TEMP_UNAVAILABLE: int = -38
