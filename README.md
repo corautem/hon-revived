@@ -15,14 +15,13 @@ It is an attempt to try to maintain an awesome integration created originally by
 > [!NOTE]
 > This is [corautem](https://github.com/corautem)'s fork of [mmalolepszy/hon-revived](https://github.com/mmalolepszy/hon-revived). It is synced with upstream and carries changes that upstream has not merged yet. It uses the same `hon` domain and the same entity unique IDs, so you can switch between this fork and upstream in the Marketplace (HACS before Home Assistant 2026.11) and keep your entities, history and automations.
 >
-> Changes compared with upstream v0.20.0:
+> Changes compared with upstream v0.21.0:
 > - Oven meat probe battery, signal and connection entities. Battery and signal keep their values while the probe charges in its holder, and the probe temperature shows unknown there instead of 0 °C.
 > - When hOn stops accepting the saved password, Home Assistant asks for the new one. Upstream fails to load until the integration is removed and added again.
-> - Reloading the integration stops the previous MQTT connection. Upstream leaves one running per reload.
 > - A failed login no longer writes the hOn password to the log.
 > - Pressing "Show Device Info" on an oven with assisted cooking no longer crashes Home Assistant. pyhon tried to list all 10 billion values of the `assistedCookingSession` setting and ran out of memory.
 > - "Create Data Archive" offers its zip through a signed link that appears only in Home Assistant and expires after 10 minutes. Upstream saves the zip under `/local/`, which Home Assistant serves to anyone, without a login and without expiry.
-> - "Show Device Info" masks the Haier customer number (`sfPersonAccountId`, which the camera repeats as its `userId`), the account ID, the phone ID and the appliance's name. pyhon-revived 0.20.2 masks them in diagnostics and the data archive, but not in the YAML that "Show Device Info" shows.
+> - "Show Device Info" masks the Haier customer number (`sfPersonAccountId`, which the camera repeats as its `userId`), the account ID, the phone ID and the appliance's name. pyhon-revived 0.21.0 masks them in diagnostics and the data archive, but not in the YAML that "Show Device Info" shows.
 > - Sensors show codes missing from their value list instead of failing to update. Empty values and the -38 °C that some fridges report without a reading show as unknown.
 > - The oven's Pre-Heat sensor also turns on at 2, the value the H6 ID25L5YTX uses for preheat. Upstream turns it on only at 1.
 > - Fixes for the air purifier "On" sensor and for AC units without an on/off setting (AD50, AD71).

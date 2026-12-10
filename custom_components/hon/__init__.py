@@ -1,5 +1,4 @@
 import logging
-from contextlib import suppress
 from importlib.metadata import version
 from pathlib import Path
 from typing import Any
@@ -29,10 +28,6 @@ from homeassistant.helpers import (
 )
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
-from pyhon import Hon
-from pyhon.exceptions import HonAuthenticationError
-
-from . import pyhon_fixes, wine_cellar
 from .const import (
     CONF_INTEGRATION,
     CONF_REFRESH_TOKEN,
@@ -41,9 +36,23 @@ from .const import (
     MOBILE_ID,
     PLATFORMS,
 )
-from .export import HonDataArchiveView
 
 _LOGGER = logging.getLogger(__name__)
+
+# A failed pyhon import is raised from async_setup_entry, so that the awscrt
+# version check runs first: with the old awscrt still loaded, importing the
+# new awscrt.mqtt5 fails already here.
+_pyhon_import_error: ImportError | None = None
+try:
+    from pyhon import Hon
+    from pyhon.exceptions import HonAuthenticationError
+
+    from . import pyhon_fixes, wine_cellar
+    from .export import HonDataArchiveView
+
+    pyhon_fixes.apply()
+except ImportError as err:
+    _pyhon_import_error = err
 
 # pyhon logs every record twice; the HA log gets only the anonymized pyhon_ha copy.
 # The NullHandler stops Python's last-resort handler printing raw records to stderr.
@@ -71,12 +80,11 @@ REMOVED_ENTITIES = (
     ("binary_sensor", "tempStatusEmployedProbe1"),
 )
 
-pyhon_fixes.apply()
-
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     # Serves the zip of the "Create Data Archive" button
-    hass.http.register_view(HonDataArchiveView)
+    if _pyhon_import_error is None:
+        hass.http.register_view(HonDataArchiveView)
     return True
 
 
@@ -106,6 +114,8 @@ async def check_awscrt_version(hass: HomeAssistant) -> None:
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     check_ha_version(hass)
     await check_awscrt_version(hass)
+    if _pyhon_import_error is not None:
+        raise _pyhon_import_error
     # A dedicated session keeps the hOn login cookies out of the shared one.
     # Home Assistant detaches it when the entry is unloaded.
     session = aiohttp_client.async_create_clientsession(hass)
@@ -143,18 +153,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass, _LOGGER, config_entry=entry, name=DOMAIN
     )
 
-    def notify(data: Any) -> None:
-        # pyhon calls this from the MQTT client thread
-        with suppress(RuntimeError):  # the event loop is closed on shutdown
-            hass.loop.call_soon_threadsafe(coordinator.async_set_updated_data, data)
-
-    hon.subscribe_updates(notify)
+    hon.subscribe_updates(coordinator.async_set_updated_data)
 
     hass.data.setdefault(DOMAIN, {})
     hass.data[DOMAIN][entry.unique_id] = {"hon": hon, "coordinator": coordinator}
 
     async def async_stop(_: Event) -> None:
-        await async_close_hon(hon)
+        await hon.close()
 
     entry.async_on_unload(
         hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, async_stop)
@@ -219,21 +224,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     )
     unload = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload:
-        hass.data[DOMAIN].pop(entry.unique_id)
-        await async_close_hon(hon)
+        # Stops MQTT and the maintenance refresh; a reload would leave them running
+        await hass.data[DOMAIN].pop(entry.unique_id)["hon"].close()
         if not hass.data[DOMAIN]:
             hass.data.pop(DOMAIN, None)
     return unload
-
-
-async def async_close_hon(hon: Hon) -> None:
-    """Stop the MQTT connection and close the hOn API handlers."""
-    hon.subscribe_updates(lambda _: None)
-    # Hon.close() leaves the MQTT client and its reconnect watchdog running
-    # (pyhon-revived 0.19.2 to 0.20.2), so each reload used to add another connection
-    if (mqtt := getattr(hon, "_mqtt_client", None)) is not None:
-        if (watchdog := getattr(mqtt, "_watchdog_task", None)) is not None:
-            watchdog.cancel()
-        if (client := getattr(mqtt, "_client", None)) is not None:
-            client.stop()
-    await hon.close()

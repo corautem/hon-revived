@@ -180,8 +180,6 @@ async def test_zone_shows_off_but_cannot_be_switched_off(
         appliance.attributes["parameters"]["onOffStatus"].update("0")
     hon.notify()
     await hass.async_block_till_done()
-    # The fork hands MQTT updates to the event loop, one step later
-    await hass.async_block_till_done()
     state = hass.states.get(climate)
     assert state.state == "off"
     assert "off" not in state.attributes["hvac_modes"]

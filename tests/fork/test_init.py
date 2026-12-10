@@ -2,11 +2,11 @@
 
 # pylint: disable=protected-access
 
+import importlib
 import json
 import logging
-import threading
+import sys
 from pathlib import Path
-from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -83,8 +83,6 @@ async def test_unload_stops_the_mqtt_connection(
     await hass.async_block_till_done()
     assert config_entry.state is ConfigEntryState.NOT_LOADED
     assert DOMAIN not in hass.data
-    fake_hon.mqtt_client._watchdog_task.cancel.assert_called_once()
-    fake_hon.mqtt_client._client.stop.assert_called_once()
     fake_hon.close.assert_awaited_once()
 
 
@@ -119,23 +117,19 @@ async def test_connection_error_retries_without_logging_password(
     await hass.config_entries.async_unload(config_entry.entry_id)
 
 
-async def test_mqtt_update_from_another_thread(
-    hass: HomeAssistant, config_entry: MockConfigEntry, fake_hon: FakeHon
+def test_failed_pyhon_import_still_imports_the_integration(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    coordinator = hass.data[DOMAIN][config_entry.unique_id]["coordinator"]
-    updates: list[tuple[Any, int]] = []
-    remove = coordinator.async_add_listener(
-        lambda: updates.append((coordinator.data, threading.get_ident()))
-    )
-
-    # pyhon calls the callback from the MQTT client thread; the coordinator
-    # (and so every entity) must still be updated on the event loop thread
-    assert fake_hon.notify is not None
-    await hass.async_add_executor_job(fake_hon.notify, {"from": "mqtt"})
-    await hass.async_block_till_done()
-    assert updates == [({"from": "mqtt"}, threading.get_ident())]
-    remove()
+    # The fork's own modules (export, pyhon_fixes) import pyhon as well; none of
+    # them may load outside the guard, or the restart repair never shows (#130)
+    package = sys.modules["custom_components"]
+    monkeypatch.setattr(package, "hon", sys.modules["custom_components.hon"])
+    # Cached submodules import without their parent, so block them all
+    for name in [name for name in sys.modules if name.split(".")[0] == "pyhon"]:
+        monkeypatch.setitem(sys.modules, name, None)
+    for name in [
+        name for name in sys.modules if name.startswith("custom_components.hon")
+    ]:
+        monkeypatch.delitem(sys.modules, name)
+    module = importlib.import_module("custom_components.hon")
+    assert isinstance(module._pyhon_import_error, ImportError)

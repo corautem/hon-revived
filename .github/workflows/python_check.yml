@@ -20,7 +20,7 @@ jobs:
       matrix:
         # Oldest release in hacs.json and the current one. pytest-homeassistant
         # is released with Home Assistant and pins the release of the same number.
-        home-assistant: ["2026.11.0", "2026.12.0"]
+        home-assistant: ["2026.11.0", "2026.12.1"]
 
     steps:
       - name: Check out repository

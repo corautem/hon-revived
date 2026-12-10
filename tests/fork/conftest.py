@@ -38,6 +38,9 @@ class FakeAppliance:
         self.attributes: dict[str, Any] = {}
         self.statistics: dict[str, Any] = {}
         self.additional_data: dict[str, Any] = {}
+        # Read by the maintenance sensors (pyhon-revived 0.21.0)
+        self.maintenance: dict[str, Any] = {}
+        self.maintenance_read_at = None
 
     def get(self, item: str, default: Any = None) -> Any:
         # Like HonAppliance, a dotted key such as "settings.tempSelZ1" reads
@@ -58,13 +61,8 @@ class FakeHon:
         self.api = MagicMock()
         self.api.auth.refresh_token = "refresh-token"
         self.notify: Callable[[Any], None] | None = None
-        self.mqtt_client = MagicMock()
         self.close = AsyncMock()
         self.create_error: BaseException | None = None
-
-    @property
-    def _mqtt_client(self) -> MagicMock:
-        return self.mqtt_client
 
     async def create(self) -> "FakeHon":
         if self.create_error is not None:
