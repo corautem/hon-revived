@@ -8,6 +8,7 @@ Re-check each one when bumping pyhon-revived.
 
 from typing import Any
 
+from pyhon.appliance import HonAppliance
 from pyhon.commands import HonCommand
 from pyhon.parameter.fixed import HonParameterFixed
 from pyhon.parameter.range import HonParameterRange
@@ -76,7 +77,25 @@ def _parse_conditions(
                 self._create_rule(param_key, trigger_key, trigger_value, fixed, extra)
 
 
+_pyhon_sync_command = HonAppliance.sync_command
+
+
+def _sync_command(self: HonAppliance, *args: Any, **kwargs: Any) -> None:
+    # pyhon gives the settings the limits of the program: one value when the
+    # program fixes it, as most oven programs do with the temperature. An oven
+    # takes changes while it cooks, so its settings keep their own limits. An
+    # air conditioner needs the limits of the program (_limit_settings).
+    try:
+        _pyhon_sync_command(self, *args, **kwargs)
+    finally:
+        if self.appliance_type == "OV" and (command := self.commands.get("settings")):
+            for parameter in command.parameters.values():
+                if isinstance(parameter, HonParameterRange):
+                    parameter.reset_allowed_values()
+
+
 def apply() -> None:
     """Install the workarounds."""
     setattr(HonCommand, "_more_options", staticmethod(_more_options))
     setattr(HonRuleSet, "_parse_conditions", _parse_conditions)
+    setattr(HonAppliance, "sync_command", _sync_command)

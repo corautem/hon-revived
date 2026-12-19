@@ -2,13 +2,16 @@
 
 # pylint: disable=protected-access
 
+from functools import partial
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import PropertyMock, patch
 
 import pytest
+from pyhon.appliance import HonAppliance
 from pyhon.commands import HonCommand
 from pyhon.parameter.enum import HonParameterEnum
+from pyhon.parameter.fixed import HonParameterFixed
 from pyhon.parameter.range import HonParameterRange
 from pyhon.rules import HonRuleSet
 
@@ -138,3 +141,30 @@ def test_option_count_matches_listed_values() -> None:
 
     enum = HonParameterEnum("mode", {"enumValues": ["1", "2", "3"]}, "parameters")
     assert option_count(enum) == 3
+
+
+@pytest.mark.parametrize(
+    ("appliance_type", "limits"), [("OV", (30, 250)), ("AC", (180, 180))]
+)
+def test_oven_settings_keep_their_limits_after_a_start(
+    appliance_type: str, limits: tuple[int, int]
+) -> None:
+    temperature = HonParameterRange(
+        "tempSel",
+        {"minimumValue": "30", "maximumValue": "250", "incrementValue": "5"},
+        "parameters",
+    )
+    fixed = HonParameterFixed("tempSel", {"fixedValue": "180"}, "parameters")
+    appliance: Any = SimpleNamespace(
+        appliance_type=appliance_type,
+        commands={
+            "startProgram": SimpleNamespace(parameters={"tempSel": fixed}),
+            "settings": SimpleNamespace(parameters={"tempSel": temperature}),
+        },
+    )
+    appliance.sync_parameter = partial(HonAppliance.sync_parameter, appliance)
+
+    HonAppliance.sync_command(appliance, "startProgram", "settings")
+
+    assert temperature.value == 180
+    assert (temperature.min, temperature.max) == limits
