@@ -23,15 +23,15 @@ It is an attempt to try to maintain an awesome integration created originally by
 > - "Show Device Info" masks the Haier customer number (`sfPersonAccountId`, which the camera repeats as its `userId`), the account ID, the phone ID and the appliance's name. pyhon-revived 0.22.0 masks them in diagnostics and the data archive, but not in the YAML that "Show Device Info" shows.
 > - Sensors show codes missing from their value list instead of failing to update. Empty values and the -38 °C that some fridges report without a reading show as unknown.
 > - The oven's Pre-Heat sensor also turns on at 2, the value the H6 ID25L5YTX uses for preheat. Upstream turns it on only at 1.
-> - An oven's target temperature and probe target can be changed after a start from Home Assistant. pyhon limits both to the range of the started program, often a single value, so other values failed.
-> - A "Running program duration" number for ovens, which changes the duration of the program that is cooking. "Program duration" only sets the next start.
-> - The oven program "Low Temperature Cooking" can be sent on ovens where hOn gives it a default duration of 1 minute. That is below the program's own range, so pyhon refused the start. The duration now begins at the shortest one the program allows.
+> - An oven's "Program duration", "Target temperature" and "Probe Target Temperature" also change the program that is cooking, not only the next start. The duration is the whole cooking time, so a change from 40 to 45 minutes adds 5. "Probe Target Temperature" is available while the probe is connected.
+> - pyhon limited an oven's settings to the range of the program started from Home Assistant, often a single value, so other values failed. Ovens now keep their own range.
+> - The oven programs "Defrost" and "Low Temperature Cooking" are hidden on ovens where hOn marks them as not visible (`remoteVisible` 0). It listed both for an oven that doesn't have them, and neither started there. If your oven has one of them and it is missing from the list, please report it.
 > - Choosing a program or a temperature on an oven's climate card no longer starts the oven. The next start uses them, and the Oven switch or the heat mode sends it. Choose the program first, because each program has its own temperature and duration. Upstream starts the oven as soon as a program is chosen there. The card also shows whether the oven is preheating, heating or idle.
+> - Grill programs such as "Super Grill" take a level from 1 to 5, which upstream shows as 1 to 5 °C. "Target temperature" shows the level without a unit and sets it before the start. The climate card shows no target temperature for these programs.
 > - The Oven switch is on only while the oven has a program. Upstream also shows it on when the oven is only out of standby, and then it can't be switched on to start one.
-> - Numbers such as durations and temperatures are typed into a box instead of set with a slider.
 > - Fixes for the air purifier "On" sensor and for AC units without an on/off setting (AD50, AD71).
 > - Water heater support ([#47](https://github.com/mmalolepszy/hon-revived/pull/47)) and the washing machine program code sensor ([#54](https://github.com/mmalolepszy/hon-revived/pull/54)) from open upstream pull requests.
-> - pyhon applies the hOn rule that sets a program's probe option when the meat probe is connected. pyhon gave that rule the condition of a neighbouring rule, so it never applied.
+> - A start from Home Assistant tells the oven to use the meat probe when it is connected and the program has a probe target. pyhon always told it to cook without the probe.
 > - Requires Home Assistant 2026.11.0 or newer. On an older version, hOn shows a message under **Settings** > **System** > **Repairs** and does not load. Release v0.19.2.6 is the last for Home Assistant 2026.7 to 2026.10.
 >
 > Report problems with this fork in [its issue tracker](https://github.com/corautem/hon-revived/issues).
@@ -353,15 +353,14 @@ Support has been confirmed for these **2 models**, but many more will work. Plea
 | --- | --- | --- | --- |
 | Oven | `thermometer` | `climate` | `settings.tempSel` |
 | Oven | `toaster-oven` | `switch` | `startProgram` / `stopProgram` |
-| Running Program Duration | `timer-edit` | `number` | `settings.prTime` |
+| Program Duration | `timelapse` | `number` | `startProgram.prTime` / `settings.prTime` |
+| Target Temperature | `thermometer` | `number` | `startProgram.tempSel` / `settings.tempSel` |
 #### Configs
 | Name | Icon | Entity | Key |
 | --- | --- | --- | --- |
 | Delay time | `timer-plus` | `number` | `startProgram.delayTime` |
 | Preheat | `thermometer-chevron-up` | `switch` | `startProgram.preheatStatus` |
 | Program |  | `select` | `startProgram.program` |
-| Program Duration | `timelapse` | `number` | `startProgram.prTime` |
-| Target Temperature | `thermometer` | `number` | `startProgram.tempSel` |
 #### Sensors
 | Name | Icon | Entity | Key |
 | --- | --- | --- | --- |
