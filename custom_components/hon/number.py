@@ -6,6 +6,7 @@ from homeassistant.components.number import (
     NumberEntity,
     NumberEntityDescription,
     NumberDeviceClass,
+    NumberMode,
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfTime, UnitOfTemperature
@@ -256,6 +257,7 @@ async def async_setup_entry(
 
 class HonNumberEntity(HonEntity, NumberEntity):
     entity_description: HonNumberEntityDescription
+    _attr_mode = NumberMode.BOX  # a slider can't be set to an exact minute
 
     def __init__(
         self,
@@ -317,6 +319,7 @@ class HonNumberEntity(HonEntity, NumberEntity):
 
 class HonConfigNumberEntity(HonEntity, NumberEntity):
     entity_description: HonConfigNumberEntityDescription
+    _attr_mode = NumberMode.BOX
 
     def __init__(
         self,

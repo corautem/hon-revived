@@ -39,6 +39,7 @@ async def test_running_program_duration(
     assert state is not None
     assert state.state == "40.0"
     assert (state.attributes["min"], state.attributes["max"]) == (1, 240)
+    assert state.attributes["mode"] == "box"
 
     await hass.services.async_call(
         "number", "set_value", {"entity_id": entity_id, "value": 45}, blocking=True
