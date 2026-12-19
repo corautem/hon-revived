@@ -10,6 +10,7 @@ from typing import Any
 
 from pyhon.appliance import HonAppliance
 from pyhon.commands import HonCommand
+from pyhon.helper import str_to_float
 from pyhon.parameter.fixed import HonParameterFixed
 from pyhon.parameter.range import HonParameterRange
 from pyhon.rules import HonRuleSet
@@ -23,6 +24,28 @@ def option_count(parameter: Parameter) -> int:
             return 0
         return int((parameter.max - parameter.min) // parameter.step) + 1
     return len(parameter.values)
+
+
+_pyhon_create_parameters = HonCommand._create_parameters
+
+
+def _create_parameters(
+    self: HonCommand, data: dict[str, Any], name: str, parameter: str
+) -> None:
+    # hOn can give the oven program low_temp_cooking a default duration of 1
+    # minute, below its range. pyhon refused the 1, so the program never started.
+    # Such a duration now begins at the shortest one. Other defaults below their
+    # range have a meaning, for example "no delay" on dishwashers.
+    if (
+        name == "prTime"
+        and self.appliance.appliance_type == "OV"
+        and data.get("typology") == "range"
+        and "defaultValue" in data
+        and str_to_float(data["defaultValue"])
+        < str_to_float(data.get("minimumValue", 0))
+    ):
+        data = {**data, "defaultValue": data["minimumValue"]}
+    _pyhon_create_parameters(self, data, name, parameter)
 
 
 def _more_options(first: Parameter, second: Parameter) -> Parameter:
@@ -96,6 +119,7 @@ def _sync_command(self: HonAppliance, *args: Any, **kwargs: Any) -> None:
 
 def apply() -> None:
     """Install the workarounds."""
+    setattr(HonCommand, "_create_parameters", _create_parameters)
     setattr(HonCommand, "_more_options", staticmethod(_more_options))
     setattr(HonRuleSet, "_parse_conditions", _parse_conditions)
     setattr(HonAppliance, "sync_command", _sync_command)

@@ -168,3 +168,29 @@ def test_oven_settings_keep_their_limits_after_a_start(
 
     assert temperature.value == 180
     assert (temperature.min, temperature.max) == limits
+
+
+@pytest.mark.parametrize(
+    ("appliance_type", "default", "duration"),
+    [("OV", "1", 60), ("OV", "90", 90), ("DW", "1", 1)],
+)
+def test_oven_duration_below_its_range(
+    appliance_type: str, default: str, duration: int
+) -> None:
+    # Like prTime of the oven program low_temp_cooking
+    program_time = {
+        "typology": "range",
+        "mandatory": 1,
+        "defaultValue": default,
+        "minimumValue": "60",
+        "maximumValue": "180",
+        "incrementValue": "1",
+    }
+    appliance: Any = SimpleNamespace(appliance_type=appliance_type)
+    command = HonCommand(
+        "startProgram", {"parameters": {"prTime": program_time}}, appliance
+    )
+
+    assert command.parameters["prTime"].value == duration
+    command.reset()
+    assert command.parameters["prTime"].value == duration
