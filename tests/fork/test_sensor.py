@@ -253,11 +253,15 @@ async def test_empty_value_is_unknown(
     config_entry: MockConfigEntry,
     fake_hon: FakeHon,
     oven: FakeAppliance,
+    appliances: list[FakeAppliance],
 ) -> None:
     oven.data["tempEmployedProbe1"] = ""
+    # The error sensors read their value through a value_fn
+    appliances.append(FakeAppliance("DW", {"errors": ""}))
     await setup_integration(hass, config_entry)
 
     assert hass.states.get("sensor.ov_meat_probe_temperature").state == STATE_UNKNOWN
+    assert hass.states.get("sensor.dw_error").state == STATE_UNKNOWN
 
 
 async def test_cycle_consumption_is_total_increasing(

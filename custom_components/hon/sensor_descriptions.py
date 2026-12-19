@@ -20,6 +20,8 @@ from .appliances.wm_entities import WM_SENSORS
 from .entity_descriptions import (
     HonConfigSensorEntityDescription,
     HonSensorEntityDescription,
+    error_attributes,
+    error_value,
     raw_machine_mode,
     raw_program_code,
     raw_program_phase,
@@ -54,7 +56,12 @@ SENSORS: dict[str, tuple[SensorEntityDescription, ...]] = {
             attributes_fn=raw_machine_mode,
         ),
         HonSensorEntityDescription(
-            key="errors", name="Error", icon="mdi:math-log", translation_key="errors"
+            key="errors",
+            name="Error",
+            icon="mdi:math-log",
+            translation_key="errors",
+            value_fn=error_value,
+            attributes_fn=error_attributes,
         ),
         HonSensorEntityDescription(
             key="remainingTimeMM",
@@ -228,7 +235,12 @@ SENSORS: dict[str, tuple[SensorEntityDescription, ...]] = {
             translation_key="temperature",
         ),
         HonSensorEntityDescription(
-            key="errors", name="Error", icon="mdi:math-log", translation_key="errors"
+            key="errors",
+            name="Error",
+            icon="mdi:math-log",
+            translation_key="errors",
+            value_fn=error_value,
+            attributes_fn=error_attributes,
         ),
         HonSensorEntityDescription(
             key="power",
@@ -301,7 +313,12 @@ SENSORS: dict[str, tuple[SensorEntityDescription, ...]] = {
             attributes_fn=raw_machine_mode,
         ),
         HonSensorEntityDescription(
-            key="errors", name="Error", icon="mdi:math-log", translation_key="errors"
+            key="errors",
+            name="Error",
+            icon="mdi:math-log",
+            translation_key="errors",
+            value_fn=error_value,
+            attributes_fn=error_attributes,
         ),
         HonSensorEntityDescription(
             key="remainingTimeMM",
@@ -484,7 +501,12 @@ SENSORS: dict[str, tuple[SensorEntityDescription, ...]] = {
             translation_key="freezer_temp",
         ),
         HonSensorEntityDescription(
-            key="errors", name="Error", icon="mdi:math-log", translation_key="errors"
+            key="errors",
+            name="Error",
+            icon="mdi:math-log",
+            translation_key="errors",
+            value_fn=error_value,
+            attributes_fn=error_attributes,
         ),
         HonSensorEntityDescription(
             key="humidityLevel",
@@ -512,6 +534,8 @@ SENSORS: dict[str, tuple[SensorEntityDescription, ...]] = {
             key="errors",
             name="Errors",
             icon="mdi:alert-circle",
+            value_fn=error_value,
+            attributes_fn=error_attributes,
         ),
         HonSensorEntityDescription(
             key="filterCleaningAlarmStatus",
@@ -558,7 +582,12 @@ SENSORS: dict[str, tuple[SensorEntityDescription, ...]] = {
     ),
     "WC": (
         HonSensorEntityDescription(
-            key="errors", name="Error", icon="mdi:math-log", translation_key="errors"
+            key="errors",
+            name="Error",
+            icon="mdi:math-log",
+            translation_key="errors",
+            value_fn=error_value,
+            attributes_fn=error_attributes,
         ),
         HonSensorEntityDescription(
             key="humidityZ1",
@@ -634,7 +663,12 @@ SENSORS: dict[str, tuple[SensorEntityDescription, ...]] = {
     ),
     "AP": (
         HonSensorEntityDescription(
-            key="errors", name="Error", icon="mdi:math-log", translation_key="errors"
+            key="errors",
+            name="Error",
+            icon="mdi:math-log",
+            translation_key="errors",
+            value_fn=error_value,
+            attributes_fn=error_attributes,
         ),
         HonSensorEntityDescription(
             key="mainFilterStatus",
@@ -800,7 +834,12 @@ SENSORS: dict[str, tuple[SensorEntityDescription, ...]] = {
             translation_key="freezer_temp",
         ),
         HonSensorEntityDescription(
-            key="errors", name="Error", icon="mdi:math-log", translation_key="errors"
+            key="errors",
+            name="Error",
+            icon="mdi:math-log",
+            translation_key="errors",
+            value_fn=error_value,
+            attributes_fn=error_attributes,
         ),
     ),
 }
@@ -878,6 +917,27 @@ MAINTENANCE_SENSORS: tuple[HonSensorEntityDescription, ...] = (
         exists_fn=maintenance.has_last_checkup,
         value_fn=maintenance.last_checkup,
     ),
+    HonSensorEntityDescription(
+        key="maintenance.carbonFilter",
+        name="Days until carbon filter replacement",
+        icon="mdi:air-filter",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.DAYS,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        translation_key="maintenance_carbon_filter",
+        exists_fn=maintenance.has_carbon_filter,
+        value_fn=maintenance.carbon_filter_days,
+    ),
+    HonSensorEntityDescription(
+        key="maintenance.carbonFilter.lastReplacement",
+        name="Carbon filter last replacement",
+        icon="mdi:air-filter",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        translation_key="maintenance_carbon_filter_last_replaced",
+        exists_fn=maintenance.has_carbon_filter,
+        value_fn=maintenance.carbon_filter_last_replaced,
+    ),
 )
 
 
@@ -931,11 +991,13 @@ def wine_cellar_zone_sensors(zone: int) -> tuple[HonSensorEntityDescription, ...
 
 
 def wine_cellar_sensors(zone: int) -> tuple[SensorEntityDescription, ...]:
-    """Sensors of a two-zone wine cellar device: base (zone 0) or zone."""
+    """Sensors of a two-zone wine cellar device: base (zone 0) or zone.
+
+    The base device also carries the maintenance sensors, once per appliance.
+    """
     if zone:
         return wine_cellar_zone_sensors(zone)
-    return tuple(
-        description
-        for description in SENSORS["WC"]
-        if description.key in ("errors", "tempEnv")
+    return (
+        *(d for d in SENSORS["WC"] if d.key in ("errors", "tempEnv")),
+        *MAINTENANCE_SENSORS,
     )

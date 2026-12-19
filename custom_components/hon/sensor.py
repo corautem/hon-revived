@@ -73,7 +73,8 @@ class HonSensorEntity(HonEntity, SensorEntity):
         if description.options_fn is not None:
             self._attr_options = description.options_fn(self._device)
         if description.value_fn is not None:
-            self._attr_native_value = description.value_fn(self._device)
+            value = description.value_fn(self._device)
+            self._attr_native_value = None if value == "" else value
         else:
             self._attr_native_value = self._reported_value()
         if description.attributes_fn is not None:

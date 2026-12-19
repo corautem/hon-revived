@@ -45,7 +45,7 @@ _LOGGER = logging.getLogger(__name__)
 _pyhon_import_error: ImportError | None = None
 try:
     from pyhon import Hon
-    from pyhon.exceptions import HonAuthenticationError
+    from pyhon.exceptions import HonAuthenticationError, HonConnectionError
 
     from . import pyhon_fixes, wine_cellar
     from .export import HonDataArchiveView
@@ -100,7 +100,7 @@ async def check_awscrt_version(hass: HomeAssistant) -> None:
         hass,
         DOMAIN,
         ISSUE_RESTART_REQUIRED,
-        is_fixable=False,
+        is_fixable=True,
         severity=ir.IssueSeverity.ERROR,
         translation_key=ISSUE_RESTART_REQUIRED,
         translation_placeholders={"loaded": loaded, "installed": installed},
@@ -130,6 +130,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             test_data_path=Path(config_dir),
             refresh_token=entry.data.get(CONF_REFRESH_TOKEN, ""),
         ).create()
+    except HonConnectionError as error:
+        # A subclass of HonAuthenticationError; its message never has the login URL
+        raise ConfigEntryNotReady(f"Cannot connect to hOn ({error})") from None
     except HonAuthenticationError as error:
         raise ConfigEntryAuthFailed("hOn rejected the login") from error
     except (ClientError, TimeoutError) as error:

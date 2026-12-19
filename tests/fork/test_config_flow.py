@@ -11,7 +11,7 @@ from aiohttp import ClientConnectionError
 from homeassistant import config_entries
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from pyhon.exceptions import HonAuthenticationError
+from pyhon.exceptions import HonAuthenticationError, HonConnectionError
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.hon.const import CONF_INTEGRATION, DOMAIN, INTEGRATION
@@ -60,6 +60,7 @@ async def test_user_flow_creates_entry(
     ("error", "expected"),
     [
         (HonAuthenticationError("Can't login"), "invalid_auth"),
+        (HonConnectionError("TimeoutError"), "cannot_connect"),
         (ClientConnectionError(), "cannot_connect"),
         (TimeoutError(), "cannot_connect"),
         (ValueError(), "unknown"),

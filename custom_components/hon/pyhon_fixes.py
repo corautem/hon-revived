@@ -1,4 +1,4 @@
-"""Workarounds for bugs in the pinned pyhon-revived release (0.21.0).
+"""Workarounds for bugs in the pinned pyhon-revived release (0.22.0).
 
 Re-check each one when bumping pyhon-revived.
 """

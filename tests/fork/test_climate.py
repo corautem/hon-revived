@@ -117,6 +117,21 @@ async def test_fridge_temperatures(
     assert "deprecated" not in caplog.text
 
 
+async def test_fridge_zone_without_reading_is_unknown(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    fake_hon: FakeHon,
+    appliances: list[FakeAppliance],
+) -> None:
+    fridge = make_fridge()
+    fridge.data["tempZ1"] = -38
+    appliances.append(fridge)
+    state = await set_up(hass, config_entry, "ref_testsettings.tempSelZ1")
+
+    assert state.attributes["temperature"] == 4
+    assert state.attributes["current_temperature"] is None
+
+
 async def test_fridge_temperatures_in_fahrenheit(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,

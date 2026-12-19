@@ -17,7 +17,7 @@
     "pyhon_ha"
   ],
   "requirements": [
-    "pyhon-revived==0.21.0"
+    "pyhon-revived==0.22.0"
   ],
-  "version": "0.21.0.1"
+  "version": "0.22.0.1"
 }

@@ -132,7 +132,10 @@ async def async_setup_entry(
             elif isinstance(description, HonClimateEntityDescription):
                 if description.key not in device.available_settings:
                     continue
-                entity = HonClimateEntity(hass, entry, device, description)
+                if device.appliance_type == "REF":
+                    entity = HonFridgeClimateEntity(hass, entry, device, description)
+                else:
+                    entity = HonClimateEntity(hass, entry, device, description)
             else:
                 continue  # type: ignore[unreachable]
             entities.append(entity)
@@ -474,10 +477,7 @@ class HonClimateEntity(HonEntity, ClimateEntity):
         if self._wine_cellar:
             # Not device.get(): it adds a zone suffix the cellar's zone 1 lacks
             return wine_cellar.measured(self._device, temp_key)
-        temperature = self._device.get(temp_key, 0.0)
-        if temperature == ZONE_TEMP_UNAVAILABLE:
-            return None
-        return temperature
+        return self._device.get(temp_key, 0.0)
 
     if not TYPE_CHECKING and not hasattr(ClimateEntity, "native_temperature_unit"):
         _attr_temperature_unit = _attr_native_temperature_unit
@@ -580,3 +580,27 @@ class HonClimateEntity(HonEntity, ClimateEntity):
     def _handle_coordinator_update(self, update: bool = True) -> None:
         if update:
             self.schedule_update_ha_state()
+
+
+class HonFridgeClimateEntity(HonClimateEntity):
+    """Fridge zone: temperatures as reported by the appliance."""
+
+    @property
+    def native_target_temperature(self) -> float | None:
+        return self._reported(self.entity_description.key.split(".")[-1])
+
+    @property
+    def native_current_temperature(self) -> float | None:
+        key = self.entity_description.key.split(".")[-1].replace("Sel", "")
+        return self._reported(key)
+
+    def _reported(self, key: str) -> float | None:
+        try:
+            temperature = float(self._device.get(key))
+        except (TypeError, ValueError):
+            return None
+        return None if temperature == ZONE_TEMP_UNAVAILABLE else temperature
+
+    if not TYPE_CHECKING and not hasattr(ClimateEntity, "native_temperature_unit"):
+        target_temperature = native_target_temperature
+        current_temperature = native_current_temperature

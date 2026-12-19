@@ -41,6 +41,8 @@ class FakeAppliance:
         # Read by the maintenance sensors (pyhon-revived 0.21.0)
         self.maintenance: dict[str, Any] = {}
         self.maintenance_read_at = None
+        # Read by the error sensors (pyhon-revived 0.22.0)
+        self.errors: list[Any] = []
 
     def get(self, item: str, default: Any = None) -> Any:
         # Like HonAppliance, a dotted key such as "settings.tempSelZ1" reads

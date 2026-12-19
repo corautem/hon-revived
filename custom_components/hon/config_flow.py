@@ -8,7 +8,7 @@ from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.helpers import aiohttp_client
 from pyhon.connection.api import HonAPI
-from pyhon.exceptions import HonAuthenticationError
+from pyhon.exceptions import HonAuthenticationError, HonConnectionError
 
 from .const import CONF_INTEGRATION, CONF_REFRESH_TOKEN, DOMAIN, INTEGRATION, MOBILE_ID
 
@@ -94,6 +94,10 @@ class HonFlowHandler(ConfigFlow, domain=DOMAIN):
         try:
             await api.create()
             await api.load_appliances()
+        except HonConnectionError as error:
+            # A subclass of HonAuthenticationError; its message never has the login URL
+            _LOGGER.warning("Cannot connect to hOn: %s", error)
+            return "cannot_connect"
         except HonAuthenticationError:
             return "invalid_auth"
         except (ClientError, TimeoutError) as error:

@@ -22,15 +22,17 @@ class HonBinarySensorEntityDescription(BinarySensorEntityDescription):
     on_value: str | float | tuple[str | float, ...] = ""
 
 
+CONNECTION = HonBinarySensorEntityDescription(
+    key="attributes.lastConnEvent.category",
+    name="Connection",
+    device_class=BinarySensorDeviceClass.CONNECTIVITY,
+    on_value="CONNECTED",
+    translation_key="connection",
+)
+
 BINARY_SENSORS: dict[str, tuple[HonBinarySensorEntityDescription, ...]] = {
     "WM": (
-        HonBinarySensorEntityDescription(
-            key="attributes.lastConnEvent.category",
-            name="Connection",
-            device_class=BinarySensorDeviceClass.CONNECTIVITY,
-            on_value="CONNECTED",
-            translation_key="connection",
-        ),
+        CONNECTION,
         HonBinarySensorEntityDescription(
             key="remoteCtrValid",
             name="Remote Control Enabled",
@@ -112,13 +114,7 @@ BINARY_SENSORS: dict[str, tuple[HonBinarySensorEntityDescription, ...]] = {
         ),
     ),
     "TD": (
-        HonBinarySensorEntityDescription(
-            key="attributes.lastConnEvent.category",
-            name="Connection",
-            device_class=BinarySensorDeviceClass.CONNECTIVITY,
-            on_value="CONNECTED",
-            translation_key="connection",
-        ),
+        CONNECTION,
         HonBinarySensorEntityDescription(
             key="remoteCtrValid",
             name="Remote Control Enabled",
@@ -141,13 +137,7 @@ BINARY_SENSORS: dict[str, tuple[HonBinarySensorEntityDescription, ...]] = {
         ),
     ),
     "OV": (
-        HonBinarySensorEntityDescription(
-            key="attributes.lastConnEvent.category",
-            name="Connection",
-            device_class=BinarySensorDeviceClass.CONNECTIVITY,
-            on_value="CONNECTED",
-            translation_key="connection",
-        ),
+        CONNECTION,
         HonBinarySensorEntityDescription(
             key="remoteCtrValid",
             name="Remote Control Enabled",
@@ -221,13 +211,7 @@ BINARY_SENSORS: dict[str, tuple[HonBinarySensorEntityDescription, ...]] = {
         ),
     ),
     "IH": (
-        HonBinarySensorEntityDescription(
-            key="attributes.lastConnEvent.category",
-            name="Connection",
-            device_class=BinarySensorDeviceClass.CONNECTIVITY,
-            on_value="CONNECTED",
-            translation_key="connection",
-        ),
+        CONNECTION,
         HonBinarySensorEntityDescription(
             key="remoteCtrValid",
             name="Remote Control Enabled",
@@ -282,13 +266,7 @@ BINARY_SENSORS: dict[str, tuple[HonBinarySensorEntityDescription, ...]] = {
             icon="mdi:spray-bottle",
             translation_key="rinse_aid",
         ),
-        HonBinarySensorEntityDescription(
-            key="attributes.lastConnEvent.category",
-            name="Connection",
-            device_class=BinarySensorDeviceClass.CONNECTIVITY,
-            on_value="CONNECTED",
-            translation_key="connection",
-        ),
+        CONNECTION,
         HonBinarySensorEntityDescription(
             key="remoteCtrValid",
             name="Remote Control Enabled",
@@ -353,6 +331,7 @@ BINARY_SENSORS: dict[str, tuple[HonBinarySensorEntityDescription, ...]] = {
         ),
     ),
     "REF": (
+        CONNECTION,
         HonBinarySensorEntityDescription(
             key="quickModeZ1",
             name="Super Cool",
@@ -429,6 +408,7 @@ BINARY_SENSORS: dict[str, tuple[HonBinarySensorEntityDescription, ...]] = {
         ),
     ),
     "FRE": (
+        CONNECTION,
         HonBinarySensorEntityDescription(
             key="quickModeZ1",
             name="Super Cool",

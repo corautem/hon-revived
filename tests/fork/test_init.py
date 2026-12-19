@@ -13,7 +13,7 @@ import pytest
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
-from pyhon.exceptions import HonAuthenticationError
+from pyhon.exceptions import HonAuthenticationError, HonConnectionError
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.hon import UNSUPPORTED_HA_ISSUE
@@ -97,6 +97,21 @@ async def test_rejected_login_starts_reauth(
     assert config_entry.state is ConfigEntryState.SETUP_ERROR
     flows = hass.config_entries.flow.async_progress()
     assert [flow["context"]["source"] for flow in flows] == [SOURCE_REAUTH]
+
+
+async def test_unreachable_hon_retries_without_reauth(
+    hass: HomeAssistant, config_entry: MockConfigEntry, fake_hon: FakeHon
+) -> None:
+    # pyhon makes this a subclass of HonAuthenticationError
+    fake_hon.create_error = HonConnectionError("hOn answered 503")
+    config_entry.add_to_hass(hass)
+    assert not await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert config_entry.reason == "Cannot connect to hOn (hOn answered 503)"
+    assert not hass.config_entries.flow.async_progress()
+    await hass.config_entries.async_unload(config_entry.entry_id)
 
 
 async def test_connection_error_retries_without_logging_password(
