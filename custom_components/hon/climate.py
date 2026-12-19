@@ -12,6 +12,7 @@ from homeassistant.components.climate.const import (
     SWING_VERTICAL,
     SWING_HORIZONTAL,
     ClimateEntityFeature,
+    HVACAction,
     HVACMode,
 )
 from homeassistant.config_entries import ConfigEntry
@@ -36,6 +37,7 @@ from .const import (
     ZONE_TEMP_UNAVAILABLE,
 )
 from .entity import HonEntity
+from .util import oven_runs_program
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -134,6 +136,8 @@ async def async_setup_entry(
                     continue
                 if device.appliance_type == "REF":
                     entity = HonFridgeClimateEntity(hass, entry, device, description)
+                elif device.appliance_type == "OV":
+                    entity = HonOvenClimateEntity(hass, entry, device, description)
                 else:
                     entity = HonClimateEntity(hass, entry, device, description)
             else:
@@ -604,3 +608,69 @@ class HonFridgeClimateEntity(HonClimateEntity):
     if not TYPE_CHECKING and not hasattr(ClimateEntity, "native_temperature_unit"):
         target_temperature = native_target_temperature
         current_temperature = native_current_temperature
+
+
+class HonOvenClimateEntity(HonClimateEntity):
+    """Oven: shows and changes the next start until a program runs.
+
+    Choosing a program only stores it, like the program select. Heat mode or the
+    oven switch starts it.
+    """
+
+    @property
+    def native_target_temperature(self) -> float | None:
+        if oven_runs_program(self._device):
+            return super().native_target_temperature
+        temperature = self._device.get("startProgram.tempSel")
+        return None if temperature is None else float(temperature)
+
+    @property
+    def preset_mode(self) -> str | None:
+        if oven_runs_program(self._device):
+            return super().preset_mode
+        return str(self._device.settings["startProgram.program"].value)
+
+    @property
+    def hvac_action(self) -> HVACAction:
+        if self._device.get("onOffStatus") == 0:
+            return HVACAction.OFF
+        if not oven_runs_program(self._device):
+            return HVACAction.IDLE
+        if self._device.get("preheatStatus") in (1, 2):  # as the Pre-Heat sensor
+            return HVACAction.PREHEATING
+        return HVACAction.HEATING
+
+    async def async_set_temperature(self, **kwargs: Any) -> None:
+        if oven_runs_program(self._device):
+            await super().async_set_temperature(**kwargs)
+            return
+        if (temperature := kwargs.get(ATTR_TEMPERATURE)) is None:
+            return
+        # Some programs fix the temperature
+        setting = self._device.settings["startProgram.tempSel"]
+        if isinstance(setting, HonParameterRange):
+            setting.value = str(int(temperature))
+        self.coordinator.async_set_updated_data({})
+
+    async def async_set_preset_mode(self, preset_mode: str) -> None:
+        self._device.settings["startProgram.program"].value = preset_mode
+        self.coordinator.async_set_updated_data({})
+
+    def _set_temperature_bound(self) -> None:
+        setting = self._device.settings.get("startProgram.tempSel")
+        if oven_runs_program(self._device) or not isinstance(
+            setting, HonParameterRange
+        ):
+            super()._set_temperature_bound()
+            return
+        self._attr_max_temp = setting.max
+        self._attr_target_temperature_step = setting.step
+        self._attr_min_temp = setting.min
+
+    @callback
+    def _handle_coordinator_update(self, update: bool = True) -> None:
+        self._set_temperature_bound()
+        super()._handle_coordinator_update(update)
+
+    if not TYPE_CHECKING and not hasattr(ClimateEntity, "native_temperature_unit"):
+        target_temperature = native_target_temperature

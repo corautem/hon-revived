@@ -1,6 +1,7 @@
 """Tests for hOn climate entities."""
 
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -173,3 +174,106 @@ async def test_air_conditioner_temperatures(
     assert air_conditioner.settings["settings.tempSel"].value == 21
     air_conditioner.commands["settings"].send.assert_awaited_once()
     assert "deprecated" not in caplog.text
+
+
+OVEN = "ov_testsettings.tempSel"
+
+
+class FakeOven(FakeAppliance):  # pylint: disable=too-few-public-methods
+    """Oven with two programs, each with its own command as in pyhon."""
+
+    def __init__(self, data: dict[str, Any]) -> None:
+        super().__init__("OV", {"settings": {"tempSel": 200}, **data})
+        program = choice("program", ["conventional", "convection_fan"])
+        self.settings["startProgram.program"] = program
+        self.settings["startProgram.tempSel"] = temperature_range("tempSel", "50", "90")
+        self.settings["settings.tempSel"] = temperature_range("tempSel", "30", "250")
+        self.available_settings.append("settings.tempSel")
+        category = SimpleNamespace(parameters={"program": program})
+        self.commands["startProgram"] = MagicMock(
+            send=AsyncMock(),
+            categories=dict.fromkeys(program.values, category),
+        )
+        self.commands["stopProgram"] = MagicMock(send=AsyncMock())
+        self.commands["settings"] = MagicMock(send_specific=AsyncMock())
+
+    def get(self, item: str, default: Any = None) -> Any:
+        if item.startswith("startProgram."):
+            return self.settings[item].value
+        return super().get(item, default)
+
+
+async def call(hass: HomeAssistant, service: str, **data: Any) -> State:
+    entity_id = er.async_get(hass).async_get_entity_id("climate", DOMAIN, OVEN)
+    assert entity_id is not None
+    await hass.services.async_call(
+        "climate", service, {"entity_id": entity_id, **data}, blocking=True
+    )
+    await hass.async_block_till_done()
+    state = hass.states.get(entity_id)
+    assert state is not None
+    return state
+
+
+@pytest.mark.parametrize("on_off", [0, 1])
+async def test_oven_program_waits_for_the_start(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    fake_hon: FakeHon,
+    appliances: list[FakeAppliance],
+    on_off: int,
+) -> None:
+    oven = FakeOven({"onOffStatus": on_off, "prCode": 0, "remainingTimeMM": 0})
+    appliances.append(oven)
+    await set_up(hass, config_entry, OVEN)
+
+    state = await call(hass, "set_preset_mode", preset_mode="convection_fan")
+    assert state.attributes["preset_mode"] == "convection_fan"
+    assert (state.attributes["min_temp"], state.attributes["max_temp"]) == (50, 90)
+    state = await call(hass, "set_temperature", temperature=80)
+    assert state.attributes["temperature"] == 80
+    assert oven.settings["startProgram.tempSel"].value == 80
+    oven.commands["startProgram"].send.assert_not_awaited()
+    oven.commands["settings"].send_specific.assert_not_awaited()
+
+    await call(hass, "set_hvac_mode", hvac_mode="heat")
+    oven.commands["startProgram"].send.assert_awaited_once_with()
+
+
+async def test_cooking_oven_takes_a_new_temperature(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    fake_hon: FakeHon,
+    appliances: list[FakeAppliance],
+) -> None:
+    oven = FakeOven({"onOffStatus": 1, "prCode": 5, "programName": "conventional"})
+    appliances.append(oven)
+    state = await set_up(hass, config_entry, OVEN)
+    assert state.attributes["preset_mode"] == "conventional"
+    assert state.attributes["temperature"] == 200
+
+    await call(hass, "set_temperature", temperature=210)
+    assert oven.settings["settings.tempSel"].value == 210
+    oven.commands["settings"].send_specific.assert_awaited_once_with(["tempSel"])
+
+
+@pytest.mark.parametrize(
+    ("data", "action"),
+    [
+        ({"onOffStatus": 0}, "off"),
+        ({"onOffStatus": 1, "prCode": 0, "remainingTimeMM": 0}, "idle"),
+        ({"onOffStatus": 1, "prCode": 5, "preheatStatus": 2}, "preheating"),
+        ({"onOffStatus": 1, "prCode": 5, "preheatStatus": 0}, "heating"),
+    ],
+)
+async def test_oven_shows_what_it_does(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    fake_hon: FakeHon,
+    appliances: list[FakeAppliance],
+    data: dict[str, int],
+    action: str,
+) -> None:
+    appliances.append(FakeOven({"programName": "conventional", **data}))
+    state = await set_up(hass, config_entry, OVEN)
+    assert state.attributes["hvac_action"] == action

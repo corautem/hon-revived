@@ -2,6 +2,7 @@
 
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant.common import MockConfigEntry
@@ -68,3 +69,21 @@ async def test_water_heater_power_uses_on_off_values(
     await call(hass, "turn_off", state.entity_id)
     heater.commands["stopProgram"].send.assert_awaited_once_with(True)
     assert heater.attributes["onOffStatus"] == 0
+
+
+@pytest.mark.parametrize(
+    ("program", "state"), [((0, 0), "off"), ((5, 20), "on"), ((0, 20), "on")]
+)
+async def test_oven_out_of_standby_can_be_started(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    fake_hon: FakeHon,
+    appliances: list[FakeAppliance],
+    program: tuple[int, int],
+    state: str,
+) -> None:
+    # "active" only means that the oven isn't in standby
+    data = {"active": True, "onOffStatus": 1}
+    data |= {"prCode": program[0], "remainingTimeMM": program[1]}
+    appliances.append(with_commands(FakeAppliance("OV", data)))
+    assert (await set_up(hass, config_entry, "ov_testactive")).state == state

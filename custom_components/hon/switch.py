@@ -15,7 +15,7 @@ from pyhon.parameter.range import HonParameterRange
 from . import wine_cellar
 from .const import DOMAIN
 from .entity import HonEntity
-from .util import unique_entities
+from .util import oven_runs_program, unique_entities
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -37,6 +37,8 @@ class HonControlSwitchEntityDescription(SwitchEntityDescription):
     # machMode values for which the switch is on. When set, the switch follows
     # the appliance's reported mode instead of hOn's sticky "activity" flag.
     on_mach_modes: tuple[int, ...] | None = None
+    # An oven is "active" whenever it is out of standby, cooking or not
+    oven: bool = False
 
 
 @dataclass(frozen=True)
@@ -220,6 +222,7 @@ SWITCHES: dict[str, tuple[SwitchEntityDescription, ...]] = {
             turn_on_key="startProgram",
             turn_off_key="stopProgram",
             translation_key="oven",
+            oven=True,
         ),
         HonConfigSwitchEntityDescription(
             key="startProgram.preheatStatus",
@@ -565,6 +568,8 @@ class HonControlSwitchEntity(HonEntity, SwitchEntity):
             # hOn's "activity" flag stays set after a cycle ends while the
             # machine is still on, so use the mode the appliance reports.
             return mach_mode in (desc.on_mach_modes or ())
+        if desc.oven and not oven_runs_program(self._device):
+            return False
         return self._device.get(desc.key, desc.off_value) == desc.on_value
 
     def do_sync_command(self, cmd_name: str, key: str) -> None:

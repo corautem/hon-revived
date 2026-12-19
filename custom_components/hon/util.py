@@ -1,6 +1,8 @@
 import logging
 from contextlib import suppress
 
+from pyhon.appliance import HonAppliance
+
 from .typedefs import HonEntityDescription, HonOptionEntityDescription, T
 
 _LOGGER = logging.getLogger(__name__)
@@ -26,3 +28,10 @@ def get_readable(
         with suppress(ValueError):
             return description.option_list.get(int(value), value)
     return value
+
+
+def oven_runs_program(device: HonAppliance) -> bool:
+    """Tell a cooking oven from one that is only out of standby."""
+    return device.get("onOffStatus") == 1 and not (
+        device.get("prCode") == 0 and device.get("remainingTimeMM") == 0
+    )
