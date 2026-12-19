@@ -29,6 +29,8 @@ class HonConfigNumberEntityDescription(NumberEntityDescription):
 @dataclass(frozen=True)
 class HonNumberEntityDescription(NumberEntityDescription):
     send_key_only: bool = False
+    # Changes the running program, so it is unavailable while the appliance is off
+    running_program: bool = False
 
 
 NUMBERS: dict[str, tuple[NumberEntityDescription, ...]] = {
@@ -111,6 +113,14 @@ NUMBERS: dict[str, tuple[NumberEntityDescription, ...]] = {
             icon="mdi:timelapse",
             native_unit_of_measurement=UnitOfTime.MINUTES,
             translation_key="program_duration",
+        ),
+        HonNumberEntityDescription(
+            key="settings.prTime",
+            name="Running Program Duration",
+            icon="mdi:timer-edit",
+            native_unit_of_measurement=UnitOfTime.MINUTES,
+            translation_key="running_program_duration",
+            running_program=True,
         ),
         HonNumberEntityDescription(
             key="settings.tempSelEmployedProbe1",
@@ -298,6 +308,10 @@ class HonNumberEntity(HonEntity, NumberEntity):
             super().available
             and int(self._device.get("remoteCtrValid", 1)) == 1
             and self._device.connection
+            and (
+                not self.entity_description.running_program
+                or self._device.get("onOffStatus") == 1
+            )
         )
 
 

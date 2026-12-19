@@ -25,6 +25,7 @@ It is an attempt to try to maintain an awesome integration created originally by
 > - Sensors show codes missing from their value list instead of failing to update. Empty values and the -38 °C that some fridges report without a reading show as unknown.
 > - The oven's Pre-Heat sensor also turns on at 2, the value the H6 ID25L5YTX uses for preheat. Upstream turns it on only at 1.
 > - An oven's target temperature and probe target can be changed after a start from Home Assistant. pyhon limits both to the range of the started program, often a single value, so other values failed.
+> - A "Running program duration" number for ovens, which changes the duration of the program that is cooking. "Program duration" only sets the next start.
 > - Fixes for the air purifier "On" sensor and for AC units without an on/off setting (AD50, AD71).
 > - Water heater support ([#47](https://github.com/mmalolepszy/hon-revived/pull/47)) and the washing machine program code sensor ([#54](https://github.com/mmalolepszy/hon-revived/pull/54)) from open upstream pull requests.
 > - pyhon applies the hOn rule that sets a program's probe option when the meat probe is connected. pyhon gave that rule the condition of a neighbouring rule, so it never applied.
@@ -349,6 +350,7 @@ Support has been confirmed for these **2 models**, but many more will work. Plea
 | --- | --- | --- | --- |
 | Oven | `thermometer` | `climate` | `settings.tempSel` |
 | Oven | `toaster-oven` | `switch` | `startProgram` / `stopProgram` |
+| Running Program Duration | `timer-edit` | `number` | `settings.prTime` |
 #### Configs
 | Name | Icon | Entity | Key |
 | --- | --- | --- | --- |
