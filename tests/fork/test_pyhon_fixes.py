@@ -5,10 +5,12 @@
 from functools import partial
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import PropertyMock, patch
+from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
 import pytest
 from pyhon.appliance import HonAppliance
+from pyhon.attributes import HonAttribute
+from pyhon.command_loader import HonCommandLoader
 from pyhon.commands import HonCommand
 from pyhon.parameter.enum import HonParameterEnum
 from pyhon.parameter.fixed import HonParameterFixed
@@ -60,10 +62,6 @@ def make_command(parameters: dict[str, Any] | None = None) -> Any:
     )
 
 
-def binary(key: str) -> HonParameterEnum:
-    return HonParameterEnum(key, {"enumValues": ["0", "1"]}, "parameters")
-
-
 @pytest.mark.parametrize("value", ["250", 250])
 def test_rule_without_typology_is_skipped(value: str | int) -> None:
     # Issue #1 (str) and pyhon-revived issue #24 (int)
@@ -96,19 +94,6 @@ def test_rule_does_not_inherit_conditions_of_a_sibling_value() -> None:
     }
     # A sibling of that branch: pyhon 0.19.2 gave it the same condition
     assert conditions[("probe", "connectionStatusEmployedProbe1", "1")] is None
-
-
-def test_connecting_the_probe_selects_it() -> None:
-    connected = binary("connectionStatusEmployedProbe1")
-    probe = binary("probe")
-    command = make_command(
-        {"connectionStatusEmployedProbe1": connected, "probe": probe}
-    )
-    HonRuleSet(command, OVEN_PROBE_RULES).patch()
-    assert probe.value == "0"
-
-    connected.value = "1"
-    assert probe.value == "1"
 
 
 def make_range(maximum: str, step: str = "1") -> HonParameterRange:
@@ -171,6 +156,46 @@ def test_oven_settings_keep_their_limits_after_a_start(
 
 
 @pytest.mark.parametrize(
+    ("connected", "target", "probe"),
+    [(1, "65", "1"), (0, "65", "0"), (None, "65", "0"), (1, "0", "0"), (1, "", "0")],
+)
+async def test_oven_start_uses_a_connected_probe(
+    connected: int | None, target: str, probe: str
+) -> None:
+    probe_id = "0012345678"  # made up
+    appliance = MagicMock(
+        appliance_type="OV",
+        attributes={"parameters": {"idEmployedProbe1": HonAttribute(probe_id)}},
+    )
+    appliance.get.side_effect = {"connectionStatusEmployedProbe1": connected}.get
+    appliance.api.send_command = AsyncMock(return_value=True)
+    command = HonCommand(
+        "startProgram",
+        {
+            "parameters": {
+                "tempSelEmployedProbe1": {"typology": "fixed", "fixedValue": target},
+                "idEmployedProbe1": {"typology": "fixed", "mandatory": 1},
+            },
+            "ancillaryParameters": {
+                "probe": {
+                    "typology": "range",
+                    "minimumValue": "0",
+                    "maximumValue": "1",
+                    "incrementValue": "1",
+                }
+            },
+        },
+        appliance,
+    )
+
+    await command.send()
+
+    params, ancillary = appliance.api.send_command.call_args.args[2:4]
+    assert ancillary == {"probe": probe}
+    assert params["idEmployedProbe1"] == (probe_id if probe == "1" else "0")
+
+
+@pytest.mark.parametrize(
     ("appliance_type", "default", "duration"),
     [("OV", "1", 60), ("OV", "90", 90), ("DW", "1", 1)],
 )
@@ -194,3 +219,69 @@ def test_oven_duration_below_its_range(
     assert command.parameters["prTime"].value == duration
     command.reset()
     assert command.parameters["prTime"].value == duration
+
+
+def load_start_command(
+    appliance_type: str, flags: dict[str, str], history: list[str]
+) -> Any:
+    """Load startProgram from hOn data, the newest history entry first."""
+    appliance: Any = SimpleNamespace(appliance_type=appliance_type)
+    loader = HonCommandLoader(MagicMock(), appliance)
+    loader._api_commands = {
+        "startProgram": {
+            f"PROGRAMS.{appliance_type}.{name.upper()}": {
+                "description": "",
+                "protocolType": "MQTT",
+                "parameters": {
+                    "prCode": {"typology": "fixed", "fixedValue": str(code)}
+                },
+                "ancillaryParameters": {
+                    "remoteVisible": {"typology": "fixed", "fixedValue": flag}
+                },
+            }
+            for code, (name, flag) in enumerate(flags.items(), start=1)
+        }
+    }
+    loader._command_history = [
+        {
+            "command": {
+                "commandName": "startProgram",
+                "programName": f"PROGRAMS.{appliance_type}.{name.upper()}",
+            }
+        }
+        for name in history
+    ]
+    loader._get_commands()
+    loader._recover_last_command_states()
+    return loader.commands["startProgram"]
+
+
+@pytest.mark.parametrize(
+    ("appliance_type", "visible", "hidden"),
+    [("OV", "0", True), ("OV", "1", False), ("WM", "0", False)],
+)
+def test_oven_programs_not_shown_by_hon_are_hidden(
+    appliance_type: str, visible: str, hidden: bool
+) -> None:
+    unsure = {"defrost": visible, "low_temp_cooking": visible}
+    others = {"super_grill": "0", "h20_clean": "0", "conventional": "1"}
+
+    command = load_start_command(
+        appliance_type, others | unsure, ["defrost", "super_grill"]
+    )
+    program = command.parameters["program"]
+
+    assert set(program.values) == set(others if hidden else others | unsure)
+    # The last used program is chosen again, but not a hidden one
+    assert program.value == ("super_grill" if hidden else "defrost")
+    # A program started on the oven keeps its name
+    assert "defrost" in program.ids.values()
+
+
+def test_oven_with_only_hidden_programs_in_its_history() -> None:
+    programs = {"iot_recipe_pie": "0", "pizza": "1", "conventional": "1"}
+
+    command = load_start_command("OV", programs | {"defrost": "0"}, ["defrost"])
+
+    # Not the recipe, which the program select can't show
+    assert command.parameters["program"].value == "conventional"

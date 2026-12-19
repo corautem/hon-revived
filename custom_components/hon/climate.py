@@ -37,7 +37,7 @@ from .const import (
     ZONE_TEMP_UNAVAILABLE,
 )
 from .entity import HonEntity
-from .util import oven_runs_program
+from .util import oven_grills_by_level, oven_runs_program
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -658,8 +658,10 @@ class HonOvenClimateEntity(HonClimateEntity):
 
     def _set_temperature_bound(self) -> None:
         setting = self._device.settings.get("startProgram.tempSel")
-        if oven_runs_program(self._device) or not isinstance(
-            setting, HonParameterRange
+        if (
+            oven_runs_program(self._device)
+            or oven_grills_by_level(self._device)
+            or not isinstance(setting, HonParameterRange)
         ):
             super()._set_temperature_bound()
             return
@@ -670,6 +672,11 @@ class HonOvenClimateEntity(HonClimateEntity):
     @callback
     def _handle_coordinator_update(self, update: bool = True) -> None:
         self._set_temperature_bound()
+        # A climate entity has no levels, only degrees
+        if oven_grills_by_level(self._device):
+            self._attr_supported_features &= ~ClimateEntityFeature.TARGET_TEMPERATURE
+        else:
+            self._attr_supported_features |= ClimateEntityFeature.TARGET_TEMPERATURE
         super()._handle_coordinator_update(update)
 
     if not TYPE_CHECKING and not hasattr(ClimateEntity, "native_temperature_unit"):

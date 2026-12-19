@@ -9,9 +9,11 @@ Re-check each one when bumping pyhon-revived.
 from typing import Any
 
 from pyhon.appliance import HonAppliance
+from pyhon.command_loader import HonCommandLoader
 from pyhon.commands import HonCommand
 from pyhon.helper import str_to_float
 from pyhon.parameter.fixed import HonParameterFixed
+from pyhon.parameter.program import HonParameterProgram
 from pyhon.parameter.range import HonParameterRange
 from pyhon.rules import HonRuleSet
 from pyhon.typedefs import Parameter
@@ -117,9 +119,89 @@ def _sync_command(self: HonAppliance, *args: Any, **kwargs: Any) -> None:
                     parameter.reset_allowed_values()
 
 
+_pyhon_send = HonCommand.send
+
+
+async def _send(self: HonCommand, only_mandatory: bool = False) -> bool:
+    # The start tells an oven whether to cook with the meat probe, and which one.
+    # pyhon sends the defaults, so every start said "no probe".
+    if (
+        self.name == "startProgram"
+        and self.appliance.appliance_type == "OV"
+        and isinstance(probe := self.parameters.get("probe"), HonParameterRange)
+    ):
+        target = self.parameters.get("tempSelEmployedProbe1")
+        use_probe = (
+            self.appliance.get("connectionStatusEmployedProbe1") == 1
+            and target is not None
+            # 0 or empty: the program cooks without the probe
+            and float(target.value or 0) > 0
+        )
+        probe.value = int(use_probe)
+        if probe_id := self.parameters.get("idEmployedProbe1"):
+            # str(), because .value turns an ID made of digits into a number
+            reported = self.appliance.attributes["parameters"].get("idEmployedProbe1")
+            probe_id.value = str(reported or "0") if use_probe else "0"
+    return await _pyhon_send(self, only_mandatory)
+
+
+def _hidden_programs(
+    appliance: HonAppliance, programs: dict[str, HonCommand]
+) -> set[str]:
+    # hOn lists these two for ovens that don't have them, and then they never start.
+    # It marks them remoteVisible 0. That alone isn't enough to hide a program,
+    # because H2O Clean and Super Grill have it too.
+    if appliance.appliance_type != "OV":
+        return set()
+    return {
+        name
+        for name in ("defrost", "low_temp_cooking")
+        if (program := programs.get(name))
+        and (visible := program.parameters.get("remoteVisible"))
+        and str(visible.value) == "0"
+    }
+
+
+_pyhon_program_values: Any = vars(HonParameterProgram)["values"]
+
+
+def _program_values(self: HonParameterProgram) -> list[str]:
+    hidden = _hidden_programs(self._command.appliance, self._programs)
+    return [v for v in _pyhon_program_values.fget(self) if v not in hidden]
+
+
+_pyhon_recover_last_command_states = HonCommandLoader._recover_last_command_states
+
+
+def _recover_last_command_states(self: HonCommandLoader) -> None:
+    # pyhon chooses the last used program again, even a hidden one. Without one it
+    # takes the first in hOn's list, a recipe that the program select can't show.
+    start = self.commands.get("startProgram")
+    if (
+        start
+        and (hidden := _hidden_programs(self.appliance, start.categories))
+        and (selectable := start.parameters["program"].values)
+    ):
+        self._commands["startProgram"] = start.categories[str(selectable[0])]
+        self._command_history = [
+            entry
+            for entry in self._command_history
+            if self._clean_name(entry.get("command", {}).get("programName") or "")
+            not in hidden
+        ]
+    _pyhon_recover_last_command_states(self)
+
+
 def apply() -> None:
     """Install the workarounds."""
+    setattr(
+        HonParameterProgram, "values", _pyhon_program_values.getter(_program_values)
+    )
+    setattr(
+        HonCommandLoader, "_recover_last_command_states", _recover_last_command_states
+    )
     setattr(HonCommand, "_create_parameters", _create_parameters)
     setattr(HonCommand, "_more_options", staticmethod(_more_options))
     setattr(HonRuleSet, "_parse_conditions", _parse_conditions)
     setattr(HonAppliance, "sync_command", _sync_command)
+    setattr(HonCommand, "send", _send)

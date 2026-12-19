@@ -5,7 +5,9 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from homeassistant.components.climate.const import ClimateEntityFeature
 from homeassistant.core import HomeAssistant, State
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 from pyhon.parameter.enum import HonParameterEnum
@@ -203,6 +205,17 @@ class FakeOven(FakeAppliance):  # pylint: disable=too-few-public-methods
         return super().get(item, default)
 
 
+async def update(hass: HomeAssistant, fake_hon: FakeHon) -> State:
+    assert fake_hon.notify is not None
+    fake_hon.notify(None)
+    await hass.async_block_till_done()
+    entity_id = er.async_get(hass).async_get_entity_id("climate", DOMAIN, OVEN)
+    assert entity_id is not None
+    state = hass.states.get(entity_id)
+    assert state is not None
+    return state
+
+
 async def call(hass: HomeAssistant, service: str, **data: Any) -> State:
     entity_id = er.async_get(hass).async_get_entity_id("climate", DOMAIN, OVEN)
     assert entity_id is not None
@@ -255,6 +268,43 @@ async def test_cooking_oven_takes_a_new_temperature(
     await call(hass, "set_temperature", temperature=210)
     assert oven.settings["settings.tempSel"].value == 210
     oven.commands["settings"].send_specific.assert_awaited_once_with(["tempSel"])
+
+
+@pytest.mark.parametrize("cooking", [False, True])
+async def test_grill_level_is_not_shown_in_degrees(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    fake_hon: FakeHon,
+    appliances: list[FakeAppliance],
+    cooking: bool,
+) -> None:
+    oven = FakeOven({"onOffStatus": int(cooking), "prCode": 5})
+    appliances.append(oven)
+    state = await set_up(hass, config_entry, OVEN)
+    dial = ClimateEntityFeature.TARGET_TEMPERATURE
+    assert state.attributes["supported_features"] & dial
+    before = dict(state.attributes)
+
+    level = temperature_range("tempSel", "1", "5")
+    degrees = oven.settings["startProgram.tempSel"]
+    grill = {"tempSel": level, "prCode": SimpleNamespace(value="55")}
+    programs = oven.commands["startProgram"].categories
+    programs["super_grill"] = SimpleNamespace(parameters=grill)
+    if cooking:
+        oven.data["prCode"] = 55
+    else:
+        oven.settings["startProgram.tempSel"] = level
+    state = await update(hass, fake_hon)
+    assert not state.attributes["supported_features"] & dial
+    assert "temperature" not in state.attributes
+    assert (state.attributes["min_temp"], state.attributes["max_temp"]) == (30, 250)
+    with pytest.raises(ServiceValidationError):
+        await call(hass, "set_temperature", temperature=3)
+
+    oven.data["prCode"] = 5
+    oven.settings["startProgram.tempSel"] = degrees
+    state = await update(hass, fake_hon)
+    assert dict(state.attributes) == before
 
 
 @pytest.mark.parametrize(

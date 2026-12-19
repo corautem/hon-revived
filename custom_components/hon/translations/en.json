@@ -2962,9 +2962,6 @@
             "program_duration": {
                 "name": "Program duration"
             },
-            "running_program_duration": {
-                "name": "Running program duration"
-            },
             "target_temperature": {
                 "name": "Target temperature"
             },

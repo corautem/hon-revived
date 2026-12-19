@@ -78,6 +78,8 @@ RENAMED_PROBE_KEYS = {
 REMOVED_ENTITIES = (
     # 0.19.2.3 only: stays 0 when the probe reaches its target
     ("binary_sensor", "tempStatusEmployedProbe1"),
+    # Test versions of 0.22.0.1 only: part of the program duration now
+    ("number", "settings.prTime"),
 )
 
 
