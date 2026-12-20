@@ -31,7 +31,7 @@ It is an attempt to try to maintain an awesome integration created originally by
 > - The Oven switch is on only while the oven has a program. Upstream also shows it on when the oven is only out of standby, and then it can't be switched on to start one.
 > - Fixes for the air purifier "On" sensor and for AC units without an on/off setting (AD50, AD71).
 > - Water heater support ([#47](https://github.com/mmalolepszy/hon-revived/pull/47)) and the washing machine program code sensor ([#54](https://github.com/mmalolepszy/hon-revived/pull/54)) from open upstream pull requests.
-> - A start from Home Assistant tells the oven to use the meat probe when it is connected and the program has a probe target. pyhon always told it to cook without the probe.
+> - A start from Home Assistant tells the oven to use the meat probe when it is connected and the program has a probe target. pyhon always told it to cook without the probe. Connect the probe at the oven first: the integration can't connect it.
 > - Requires Home Assistant 2026.11.0 or newer. On an older version, hOn shows a message under **Settings** > **System** > **Repairs** and does not load. Release v0.19.2.6 is the last for Home Assistant 2026.7 to 2026.10.
 >
 > Report problems with this fork in [its issue tracker](https://github.com/corautem/hon-revived/issues).
