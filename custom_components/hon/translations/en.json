@@ -1397,6 +1397,14 @@
                     "bps": "BPS"
                 }
             },
+            "mach_modes_hw": {
+                "state": {
+                    "auto": "Automatic",
+                    "eco": "Eco",
+                    "elec": "Electric",
+                    "vac": "Holiday"
+                }
+            },
             "probe_temperature": {
                 "name": "Meat Probe Temperature"
             },

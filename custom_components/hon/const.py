@@ -325,3 +325,11 @@ WH_MACH_MODE: dict[int, str] = {
     2: "max",
     3: "bps",
 }
+
+# The machMode each program of an HP80M8-9 sends (fork issue #3)
+HW_MACH_MODE: dict[int, str] = {
+    1: "auto",
+    2: "eco",
+    3: "elec",
+    4: "vac",
+}

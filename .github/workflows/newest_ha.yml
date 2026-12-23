@@ -51,6 +51,15 @@ jobs:
           python -m pip install --upgrade --pre pytest-homeassistant
           python -c "from homeassistant.const import __version__; print('Home Assistant', __version__)"
 
+      - name: Apply Home Assistant's own pins
+        # Without them pip takes the newest habluetooth, and 10.0.1 broke
+        # the test fixtures of 2026.12.3. The file comes with the installed
+        # release or beta.
+        run: |
+          python -m pip install pytest-homeassistant \
+            -r requirements.txt -r requirements_dev.txt \
+            -c "$(python -c "import homeassistant, pathlib; print(pathlib.Path(homeassistant.__file__).parent / 'package_constraints.txt')")"
+
       - name: Type check with mypy
         run: mypy -p custom_components.hon
 
