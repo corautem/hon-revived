@@ -340,7 +340,7 @@ async def test_heat_pump_water_heater(
 
     assert hass.states.get("sensor.hw_temperature").state == "51"
     assert hass.states.get("sensor.hw_target_temperature").state == "48.1"
-    assert hass.states.get("sensor.hw_mode").state == "3"
+    assert hass.states.get("sensor.hw_mode").state == "elec"
     level = hass.states.get("sensor.hw_remaining_water_level")
     assert level.state == "9"
     assert "unit_of_measurement" not in level.attributes

@@ -825,11 +825,13 @@ SENSORS: dict[str, tuple[SensorEntityDescription, ...]] = {
             native_unit_of_measurement=UnitOfTemperature.CELSIUS,
             translation_key="target_temperature",
         ),
-        # The number as reported: only 2 is known, the program "auto"
         HonSensorEntityDescription(
             key="machMode",
             name="Mode",
             icon="mdi:information",
+            device_class=SensorDeviceClass.ENUM,
+            option_list=const.HW_MACH_MODE,
+            translation_key="mach_modes_hw",
         ),
         # No unit: nothing recorded says what the number measures
         HonSensorEntityDescription(
