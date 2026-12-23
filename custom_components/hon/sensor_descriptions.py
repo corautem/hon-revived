@@ -1,3 +1,7 @@
+from collections.abc import Callable
+
+from pyhon.appliance import HonAppliance
+
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorStateClass,
@@ -41,6 +45,33 @@ except ImportError:  # HA < 2026.7
 
     MICROGRAMS_PER_CUBIC_METER = CONCENTRATION_MICROGRAMS_PER_CUBIC_METER
     PARTS_PER_MILLION = CONCENTRATION_PARTS_PER_MILLION
+
+
+def _hw_water_level(device: HonAppliance) -> int | None:
+    """Percent of hot water left, as the hOn app shows it.
+
+    Seen on an HP80M8-9 (fork issue #3): 12 is 100 % in the app and 11 is 91 %.
+    """
+    try:
+        return int(device.get("remainingWaterLevel")) * 100 // 12
+    except (TypeError, ValueError):
+        return None
+
+
+def _hw_series_total(key: str) -> Callable[[HonAppliance], int | None]:
+    """Sum of a yearly series such as "0;0;0;0;181" (kWh, one slot a year).
+
+    The sum doesn't depend on which slot holds the current year. It drops once
+    a year leaves the five slots; Home Assistant counts that as a meter reset.
+    """
+
+    def total(device: HonAppliance) -> int | None:
+        try:
+            return sum(int(part) for part in str(device.get(key)).split(";"))
+        except ValueError:
+            return None
+
+    return total
 
 
 SENSORS: dict[str, tuple[SensorEntityDescription, ...]] = {
@@ -833,12 +864,37 @@ SENSORS: dict[str, tuple[SensorEntityDescription, ...]] = {
             option_list=const.HW_MACH_MODE,
             translation_key="mach_modes_hw",
         ),
-        # No unit: nothing recorded says what the number measures
         HonSensorEntityDescription(
             key="remainingWaterLevel",
             name="Remaining Water Level",
             icon="mdi:water",
             state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=PERCENTAGE,
+            value_fn=_hw_water_level,
+        ),
+        HonSensorEntityDescription(
+            key="energyConsumptionYearCp",
+            name="Heat Pump Energy",
+            state_class=SensorStateClass.TOTAL_INCREASING,
+            device_class=SensorDeviceClass.ENERGY,
+            native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+            value_fn=_hw_series_total("energyConsumptionYearCp"),
+        ),
+        HonSensorEntityDescription(
+            key="energyConsumptionYearEc",
+            name="Electric Heater Energy",
+            state_class=SensorStateClass.TOTAL_INCREASING,
+            device_class=SensorDeviceClass.ENERGY,
+            native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+            value_fn=_hw_series_total("energyConsumptionYearEc"),
+        ),
+        HonSensorEntityDescription(
+            key="accumulatedHeatYear",
+            name="Heat Produced",
+            state_class=SensorStateClass.TOTAL_INCREASING,
+            device_class=SensorDeviceClass.ENERGY,
+            native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+            value_fn=_hw_series_total("accumulatedHeatYear"),
         ),
         HonSensorEntityDescription(
             key="errors",
