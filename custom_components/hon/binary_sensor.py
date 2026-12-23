@@ -330,6 +330,37 @@ BINARY_SENSORS: dict[str, tuple[HonBinarySensorEntityDescription, ...]] = {
             translation_key="power-state",
         ),
     ),
+    "HW": (
+        HonBinarySensorEntityDescription(
+            key="onOffStatus",
+            name="Power State",
+            icon="mdi:power-standby",
+            device_class=BinarySensorDeviceClass.POWER,
+            on_value=1,
+            translation_key="power-state",
+        ),
+        HonBinarySensorEntityDescription(
+            key="compressorHeatingCurrentStatus",
+            name="Compressor Heating",
+            icon="mdi:heat-pump",
+            device_class=BinarySensorDeviceClass.RUNNING,
+            on_value=1,
+        ),
+        HonBinarySensorEntityDescription(
+            key="electricHeatingCurrentStatus",
+            name="Electric Heating",
+            icon="mdi:heating-coil",
+            device_class=BinarySensorDeviceClass.RUNNING,
+            on_value=1,
+        ),
+        HonBinarySensorEntityDescription(
+            # The cycle running; "sterilizationStatus" is the setting that allows it
+            key="sterilizationCurrentStatus",
+            name="Sterilization",
+            icon="mdi:bacteria",
+            on_value=1,
+        ),
+    ),
     "REF": (
         CONNECTION,
         HonBinarySensorEntityDescription(

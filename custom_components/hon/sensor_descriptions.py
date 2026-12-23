@@ -805,6 +805,48 @@ SENSORS: dict[str, tuple[SensorEntityDescription, ...]] = {
             name="Heating Status",
         ),
     ),
+    # Heat pump water heater (fork issue #3). Read-only: its machMode numbers
+    # and commands differ from "WH", and no HW was at hand to test a write.
+    "HW": (
+        HonSensorEntityDescription(
+            key="temp",
+            name="Temperature",
+            state_class=SensorStateClass.MEASUREMENT,
+            device_class=SensorDeviceClass.TEMPERATURE,
+            native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+            translation_key="temperature",
+        ),
+        HonSensorEntityDescription(
+            key="tempSel",
+            name="Target Temperature",
+            icon="mdi:thermometer",
+            state_class=SensorStateClass.MEASUREMENT,
+            device_class=SensorDeviceClass.TEMPERATURE,
+            native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+            translation_key="target_temperature",
+        ),
+        # The number as reported: only 2 is known, the program "auto"
+        HonSensorEntityDescription(
+            key="machMode",
+            name="Mode",
+            icon="mdi:information",
+        ),
+        # No unit: nothing recorded says what the number measures
+        HonSensorEntityDescription(
+            key="remainingWaterLevel",
+            name="Remaining Water Level",
+            icon="mdi:water",
+            state_class=SensorStateClass.MEASUREMENT,
+        ),
+        HonSensorEntityDescription(
+            key="errors",
+            name="Error",
+            icon="mdi:math-log",
+            translation_key="errors",
+            value_fn=error_value,
+            attributes_fn=error_attributes,
+        ),
+    ),
     "FRE": (
         HonSensorEntityDescription(
             key="tempEnv",

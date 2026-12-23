@@ -35,6 +35,7 @@ APPLIANCES: dict[str, str] = {
     "DW": "Dish Washer",
     "FRE": "Freezer",
     "HO": "Hood",
+    "HW": "Heat Pump Water Heater",
     "IH": "Induction Hob",
     "MW": "Microwave",
     "OV": "Oven",

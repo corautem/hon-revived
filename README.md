@@ -31,6 +31,7 @@ It is an attempt to try to maintain an awesome integration created originally by
 > - The Oven switch is on only while the oven has a program. Upstream also shows it on when the oven is only out of standby, and then it can't be switched on to start one.
 > - Fixes for the air purifier "On" sensor and for AC units without an on/off setting (AD50, AD71).
 > - Water heater support ([#47](https://github.com/mmalolepszy/hon-revived/pull/47)) and the washing machine program code sensor ([#54](https://github.com/mmalolepszy/hon-revived/pull/54)) from open upstream pull requests.
+> - Heat pump water heaters (hOn type `HW`, such as the Haier HP80M8-9) get sensors for the water temperature, the target temperature, the mode number, the remaining water level, errors, power, compressor heating, electric heating and a running sterilisation cycle. They are read-only: the integration sends nothing to these heaters yet. Upstream creates only the two diagnostic buttons for them.
 > - A start from Home Assistant tells the oven to use the meat probe when it is connected and the program has a probe target. pyhon always told it to cook without the probe. Connect the probe at the oven first: the integration can't connect it.
 > - Requires Home Assistant 2026.11.0 or newer. On an older version, hOn shows a message under **Settings** > **System** > **Repairs** and does not load. Release v0.19.2.6 is the last for Home Assistant 2026.7 to 2026.10.
 >
@@ -810,6 +811,32 @@ Support has been confirmed for these **1 models**, but many more will work. Plea
 | Target Temperature | `thermometer` | `sensor` | `tempSel` |
 | Temp Z1 |  | `sensor` | `tempZ1` |
 | Temp Z2 |  | `sensor` | `tempZ2` |
+| Temperature |  | `sensor` | `temp` |
+
+
+</details>
+
+<details>
+<summary>Heat Pump Water Heater</summary>
+
+### Heat Pump Water Heater models
+Reported by owners, read-only so far: sensors, no controls.
+
+#### Haier
+- HP80M8-9
+
+### Heat Pump Water Heater Entities
+#### Sensors
+| Name | Icon | Entity | Key |
+| --- | --- | --- | --- |
+| Compressor Heating | `heat-pump` | `binary_sensor` | `compressorHeatingCurrentStatus` |
+| Electric Heating | `heating-coil` | `binary_sensor` | `electricHeatingCurrentStatus` |
+| Error | `math-log` | `sensor` | `errors` |
+| Mode | `information` | `sensor` | `machMode` |
+| Power State | `power-standby` | `binary_sensor` | `onOffStatus` |
+| Remaining Water Level | `water` | `sensor` | `remainingWaterLevel` |
+| Sterilization | `bacteria` | `binary_sensor` | `sterilizationCurrentStatus` |
+| Target Temperature | `thermometer` | `sensor` | `tempSel` |
 | Temperature |  | `sensor` | `temp` |
 
 

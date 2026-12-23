@@ -313,3 +313,43 @@ async def test_oven_preheat(
     await setup_integration(hass, config_entry)
 
     assert hass.states.get("binary_sensor.ov_pre_heat").state == state
+
+
+async def test_heat_pump_water_heater(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    fake_hon: FakeHon,
+    appliances: list[FakeAppliance],
+) -> None:
+    # Keys of a Haier heat pump water heater (applianceTypeName "HW"), fork
+    # issue #3; the values are made up
+    data = {
+        "temp": 51,
+        "tempSel": 48.1,
+        "machMode": 3,
+        "remainingWaterLevel": 9,
+        "onOffStatus": 1,
+        "errors": "00",
+        "sterilizationStatus": 1,
+        "sterilizationCurrentStatus": 0,
+        "electricHeatingCurrentStatus": 0,
+        "compressorHeatingCurrentStatus": 1,
+    }
+    appliances.append(FakeAppliance("HW", data))
+    await setup_integration(hass, config_entry)
+
+    assert hass.states.get("sensor.hw_temperature").state == "51"
+    assert hass.states.get("sensor.hw_target_temperature").state == "48.1"
+    assert hass.states.get("sensor.hw_mode").state == "3"
+    level = hass.states.get("sensor.hw_remaining_water_level")
+    assert level.state == "9"
+    assert "unit_of_measurement" not in level.attributes
+    assert hass.states.get("binary_sensor.hw_power_state").state == STATE_ON
+    assert hass.states.get("binary_sensor.hw_compressor_heating").state == STATE_ON
+    assert hass.states.get("binary_sensor.hw_electric_heating").state == STATE_OFF
+    assert hass.states.get("binary_sensor.hw_sterilization").state == STATE_OFF
+    assert hass.states.get("sensor.hw_error").state == "00"
+    # Read-only: no switch, select or number
+    registry = er.async_get(hass)
+    platforms = {e.domain for e in registry.entities.values() if "hw_" in e.entity_id}
+    assert platforms <= {"sensor", "binary_sensor", "button"}
