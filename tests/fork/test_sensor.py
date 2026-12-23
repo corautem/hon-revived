@@ -328,6 +328,9 @@ async def test_heat_pump_water_heater(
         "tempSel": 48.1,
         "machMode": 3,
         "remainingWaterLevel": 9,
+        "energyConsumptionYearCp": "0;0;0;40;150",
+        "energyConsumptionYearEc": "0;0;0;0;21",
+        "accumulatedHeatYear": "0;0;0;300;900",
         "onOffStatus": 1,
         "errors": "00",
         "sterilizationStatus": 1,
@@ -342,8 +345,13 @@ async def test_heat_pump_water_heater(
     assert hass.states.get("sensor.hw_target_temperature").state == "48.1"
     assert hass.states.get("sensor.hw_mode").state == "elec"
     level = hass.states.get("sensor.hw_remaining_water_level")
-    assert level.state == "9"
-    assert "unit_of_measurement" not in level.attributes
+    # 9 of 12 parts, as a percentage
+    assert level.state == "75"
+    assert level.attributes["unit_of_measurement"] == "%"
+    # Yearly series are summed
+    assert hass.states.get("sensor.hw_heat_pump_energy").state == "190"
+    assert hass.states.get("sensor.hw_electric_heater_energy").state == "21"
+    assert hass.states.get("sensor.hw_heat_produced").state == "1200"
     assert hass.states.get("binary_sensor.hw_power_state").state == STATE_ON
     assert hass.states.get("binary_sensor.hw_compressor_heating").state == STATE_ON
     assert hass.states.get("binary_sensor.hw_electric_heating").state == STATE_OFF
