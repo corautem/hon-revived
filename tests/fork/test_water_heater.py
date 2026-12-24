@@ -1,0 +1,184 @@
+"""Tests for the controls of a heat pump water heater (hOn type "HW")."""
+
+# pylint: disable=redefined-outer-name
+
+import copy
+from typing import Any
+
+import pytest
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from pyhon.appliance import HonAppliance
+from pytest_homeassistant.common import MockConfigEntry
+
+from tests.wine_cellar_data import FakeApi
+
+from .conftest import FakeHon
+
+MODE = "select.heater_mode"
+TARGET = "number.heater_target_temperature"
+TEMPERATURE = {
+    "category": "command",
+    "typology": "range",
+    "mandatory": 0,
+    "defaultValue": "65",
+    "minimumValue": "35",
+    "maximumValue": "75",
+    "incrementValue": "1",
+}
+
+
+def fixed(value: str) -> dict[str, Any]:
+    return {
+        "category": "command",
+        "typology": "fixed",
+        "mandatory": 1,
+        "fixedValue": value,
+    }
+
+
+def command(parameters: dict[str, Any]) -> dict[str, Any]:
+    return {"description": "", "protocolType": "MQTT", "parameters": parameters}
+
+
+# Cut down from the commands of a Haier HP80M8-9 (fork issue #3). hOn lists the
+# holiday program first, so pyhon selects it. The settings command has
+# mandatory schedule values that pyhon can only send empty.
+COMMANDS: dict[str, Any] = {
+    "settings": {
+        "setParameters": command(
+            {
+                "opp1EcoStartTime1": {**fixed(""), "fixedValue": None},
+                "opp1EcoDays": {**TEMPERATURE, "mandatory": 1, "defaultValue": "00"},
+                "tempSel": TEMPERATURE,
+            }
+        )
+    },
+    "startProgram": {
+        f"PROGRAMS.HW.{name}": command(
+            {
+                "machMode": fixed(mode),
+                "onOffStatus": fixed("1"),
+                "tempSel": TEMPERATURE,
+            }
+        )
+        for name, mode in (("VAC", "4"), ("ELEC", "3"), ("ECO", "2"), ("AUTO", "1"))
+    },
+}
+
+
+class HeaterApi(FakeApi):
+    def __init__(self, **state: str) -> None:
+        appliance = {
+            "macAddress": "hw-test",
+            "applianceTypeName": "HW",
+            "nickName": "Heater",
+            "brand": "haier",
+        }
+        reported = {"machMode": "1", "onOffStatus": "1", "tempSel": "46.1"}
+        super().__init__({**reported, **state}, appliance)
+
+    async def load_commands(self, appliance: Any) -> dict[str, Any]:
+        return copy.deepcopy(COMMANDS)
+
+
+async def setup_heater(
+    hass: HomeAssistant, entry: MockConfigEntry, fake_hon: FakeHon, api: HeaterApi
+) -> None:
+    heater = await HonAppliance(api, dict(api.appliance)).create()  # type: ignore[arg-type]
+    await heater.load_commands()
+    await heater.load_attributes()
+    fake_hon.appliances.append(heater)  # type: ignore[arg-type]
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+def start(program: str, mode: str, temperature: str) -> dict[str, Any]:
+    return {
+        "command": "startProgram",
+        "parameters": {"machMode": mode, "onOffStatus": "1", "tempSel": temperature},
+        "ancillary": {},
+        "program": f"PROGRAMS.HW.{program}",
+    }
+
+
+async def test_shows_what_the_heater_reports(
+    hass: HomeAssistant, config_entry: MockConfigEntry, fake_hon: FakeHon
+) -> None:
+    await setup_heater(hass, config_entry, fake_hon, HeaterApi())
+
+    mode = hass.states.get(MODE)
+    # Not "vac", the program pyhon selects
+    assert mode.state == "auto"
+    assert mode.attributes["options"] == ["auto", "eco", "elec", "vac"]
+    target = hass.states.get(TARGET)
+    assert target.state == "46.1"
+    assert (target.attributes["min"], target.attributes["max"]) == (35, 75)
+
+
+@pytest.mark.parametrize(("reported_mode", "program"), [("1", "AUTO"), ("3", "ELEC")])
+async def test_temperature_keeps_the_reported_mode(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    fake_hon: FakeHon,
+    reported_mode: str,
+    program: str,
+) -> None:
+    api = HeaterApi(machMode=reported_mode)
+    await setup_heater(hass, config_entry, fake_hon, api)
+
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": TARGET, "value": 50}, blocking=True
+    )
+
+    await hass.async_block_till_done()
+
+    # Only a start: the settings command would send the schedule empty
+    assert api.sent == [start(program, reported_mode, "50")]
+    assert hass.states.get(TARGET).state == "50.0"
+
+
+async def test_mode_keeps_the_reported_temperature(
+    hass: HomeAssistant, config_entry: MockConfigEntry, fake_hon: FakeHon
+) -> None:
+    api = HeaterApi()
+    await setup_heater(hass, config_entry, fake_hon, api)
+
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": MODE, "option": "eco"}, blocking=True
+    )
+    # A later change keeps the new mode, also before the heater reports it
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": TARGET, "value": 52}, blocking=True
+    )
+
+    await hass.async_block_till_done()
+
+    # 46.1 as the whole degrees the program takes, not its default of 65
+    assert api.sent == [start("ECO", "2", "46"), start("ECO", "2", "52")]
+    assert hass.states.get(MODE).state == "eco"
+
+
+async def test_temperature_does_not_switch_the_heater_on(
+    hass: HomeAssistant, config_entry: MockConfigEntry, fake_hon: FakeHon
+) -> None:
+    await setup_heater(hass, config_entry, fake_hon, HeaterApi(onOffStatus="0"))
+
+    assert hass.states.get(TARGET).state == STATE_UNAVAILABLE
+    assert hass.states.get(MODE).state == "auto"
+
+
+async def test_unknown_mode_sends_nothing(
+    hass: HomeAssistant, config_entry: MockConfigEntry, fake_hon: FakeHon
+) -> None:
+    api = HeaterApi(machMode="9")
+    await setup_heater(hass, config_entry, fake_hon, api)
+
+    assert hass.states.get(MODE).state == STATE_UNKNOWN
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(
+            "number", "set_value", {"entity_id": TARGET, "value": 50}, blocking=True
+        )
+    assert not api.sent

@@ -1425,6 +1425,14 @@
             }
         },
         "select": {
+            "mach_modes_hw": {
+                "state": {
+                    "auto": "Automatic",
+                    "eco": "Eco",
+                    "elec": "Electric",
+                    "vac": "Holiday"
+                }
+            },
             "dry_levels": {
                 "state": {
                     "no_dry": "No drying",

@@ -19,7 +19,12 @@ from pyhon.typedefs import Parameter
 
 from .const import DOMAIN
 from .entity import HonEntity
-from .util import oven_grills_by_level, oven_runs_program, unique_entities
+from .util import (
+    oven_grills_by_level,
+    oven_runs_program,
+    start_heat_pump_water_heater,
+    unique_entities,
+)
 
 
 @dataclass(frozen=True)
@@ -30,6 +35,11 @@ class HonConfigNumberEntityDescription(NumberEntityDescription):
 @dataclass(frozen=True)
 class HonNumberEntityDescription(NumberEntityDescription):
     send_key_only: bool = False
+
+
+@dataclass(frozen=True)
+class HonHeatPumpWaterHeaterNumberEntityDescription(HonNumberEntityDescription):
+    pass
 
 
 @dataclass(frozen=True)
@@ -228,6 +238,16 @@ NUMBERS: dict[str, tuple[NumberEntityDescription, ...]] = {
             send_key_only=True,
         ),
     ),
+    "HW": (
+        HonHeatPumpWaterHeaterNumberEntityDescription(
+            key="startProgram.tempSel",
+            name="Target Temperature",
+            icon="mdi:thermometer",
+            device_class=NumberDeviceClass.TEMPERATURE,
+            native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+            translation_key="target_temperature",
+        ),
+    ),
 }
 
 NUMBERS["WD"] = unique_entities(NUMBERS["WM"], NUMBERS["TD"])
@@ -242,7 +262,11 @@ async def async_setup_entry(
         for description in NUMBERS.get(device.appliance_type, []):
             if description.key not in device.available_settings:
                 continue
-            if isinstance(description, HonNumberEntityDescription):
+            if isinstance(description, HonHeatPumpWaterHeaterNumberEntityDescription):
+                entity = HonHeatPumpWaterHeaterNumberEntity(
+                    hass, entry, device, description
+                )
+            elif isinstance(description, HonNumberEntityDescription):
                 entity = HonNumberEntity(hass, entry, device, description)
             elif isinstance(description, HonConfigNumberEntityDescription):
                 entity = HonConfigNumberEntity(hass, entry, device, description)
@@ -309,6 +333,19 @@ class HonNumberEntity(HonEntity, NumberEntity):
             and int(self._device.get("remoteCtrValid", 1)) == 1
             and self._device.connection
         )
+
+
+class HonHeatPumpWaterHeaterNumberEntity(HonNumberEntity):
+    """The target temperature of a heat pump water heater."""
+
+    async def async_set_native_value(self, value: float) -> None:
+        await start_heat_pump_water_heater(self._device, temperature=value)
+        self.coordinator.async_set_updated_data({})
+
+    @property
+    def available(self) -> bool:
+        # Sending a temperature would switch a heater on that is off
+        return super().available and self._device.get("onOffStatus") == 1
 
 
 class HonConfigNumberEntity(HonEntity, NumberEntity):

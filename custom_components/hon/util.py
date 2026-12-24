@@ -1,10 +1,12 @@
 import logging
 from contextlib import suppress
 
+from homeassistant.exceptions import HomeAssistantError
 from pyhon.appliance import HonAppliance
 from pyhon.parameter.range import HonParameterRange
 from pyhon.typedefs import Parameter
 
+from .const import HW_MACH_MODE
 from .typedefs import HonEntityDescription, HonOptionEntityDescription, T
 
 _LOGGER = logging.getLogger(__name__)
@@ -57,3 +59,36 @@ def oven_grills_by_level(device: HonAppliance) -> bool:
         if (code := program.parameters.get("prCode"))
         and float(code.value) == device.get("prCode")
     )
+
+
+async def start_heat_pump_water_heater(
+    device: HonAppliance, mode: str | None = None, temperature: float | None = None
+) -> None:
+    """Send a heat pump water heater a mode and a target temperature.
+
+    What isn't given is sent as the heater reports it, because a start always
+    carries both and switches the heater on. Never by the settings command: it
+    also carries the eco schedule, the silent times and the holiday dates, and
+    pyhon would send them empty.
+    """
+    if mode is None:
+        with suppress(TypeError, ValueError):
+            mode = HW_MACH_MODE.get(int(device.get("machMode")))
+    if temperature is None:
+        with suppress(TypeError, ValueError):
+            temperature = float(device.get("tempSel"))
+    start = device.commands["startProgram"]
+    if mode not in start.categories or temperature is None:
+        raise HomeAssistantError(
+            f"{device.nick_name} reports no known mode or target temperature"
+        )
+    start.category = mode
+    # The program of that mode: each one has a target temperature of its own
+    program = device.commands["startProgram"]
+    if isinstance(target := program.parameters.get("tempSel"), HonParameterRange):
+        # The heater reports tenths, for example 46.1
+        steps = round((temperature - target.min) / target.step)
+        target.value = min(
+            max(target.min + steps * target.step, target.min), target.max
+        )
+    await program.send()
