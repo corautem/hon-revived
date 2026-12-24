@@ -338,6 +338,12 @@ class HonNumberEntity(HonEntity, NumberEntity):
 class HonHeatPumpWaterHeaterNumberEntity(HonNumberEntity):
     """The target temperature of a heat pump water heater."""
 
+    @property
+    def native_value(self) -> float | None:
+        # The heater reports 47.8 for a target of 48
+        value = super().native_value
+        return None if value is None else float(round(value))
+
     async def async_set_native_value(self, value: float) -> None:
         await start_heat_pump_water_heater(self._device, temperature=value)
         self.coordinator.async_set_updated_data({})

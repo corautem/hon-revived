@@ -114,7 +114,8 @@ async def test_shows_what_the_heater_reports(
     assert mode.state == "auto"
     assert mode.attributes["options"] == ["auto", "eco", "elec", "vac"]
     target = hass.states.get(TARGET)
-    assert target.state == "46.1"
+    # Reported as 46.1
+    assert target.state == "46.0"
     assert (target.attributes["min"], target.attributes["max"]) == (35, 75)
 
 
@@ -168,6 +169,28 @@ async def test_temperature_does_not_switch_the_heater_on(
 
     assert hass.states.get(TARGET).state == STATE_UNAVAILABLE
     assert hass.states.get(MODE).state == "auto"
+
+
+async def test_holiday_mode_is_not_sent(
+    hass: HomeAssistant, config_entry: MockConfigEntry, fake_hon: FakeHon
+) -> None:
+    # Set in the app, with its dates
+    api = HeaterApi(machMode="4")
+    await setup_heater(hass, config_entry, fake_hon, api)
+
+    assert hass.states.get(MODE).state == "vac"
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(
+            "select",
+            "select_option",
+            {"entity_id": MODE, "option": "vac"},
+            blocking=True,
+        )
+    assert not api.sent
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": MODE, "option": "auto"}, blocking=True
+    )
+    assert api.sent == [start("AUTO", "1", "46")]
 
 
 async def test_unknown_mode_sends_nothing(
