@@ -357,7 +357,7 @@ async def test_heat_pump_water_heater(
     assert hass.states.get("binary_sensor.hw_electric_heating").state == STATE_OFF
     assert hass.states.get("binary_sensor.hw_sterilization").state == STATE_OFF
     assert hass.states.get("sensor.hw_error").state == "00"
-    # Read-only: no switch, select or number
+    # No controls without the heater's commands (test_water_heater.py has them)
     registry = er.async_get(hass)
     platforms = {e.domain for e in registry.entities.values() if "hw_" in e.entity_id}
     assert platforms <= {"sensor", "binary_sensor", "button"}

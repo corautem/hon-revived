@@ -1,6 +1,14 @@
 {
     "entity": {
         "sensor": {
+            "mach_modes_hw": {
+                "state": {
+                    "auto": "Automático",
+                    "eco": "Eco",
+                    "elec": "Eléctrico",
+                    "vac": "Vacaciones"
+                }
+            },
             "washing_modes": {
                 "state": {
                     "ready": "Listo",
@@ -1317,6 +1325,14 @@
             }
         },
         "select": {
+            "mach_modes_hw": {
+                "state": {
+                    "auto": "Automático",
+                    "eco": "Eco",
+                    "elec": "Eléctrico",
+                    "vac": "Vacaciones"
+                }
+            },
             "dry_levels": {
                 "state": {
                     "no_dry": "Sin secado",

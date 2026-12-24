@@ -836,8 +836,9 @@ SENSORS: dict[str, tuple[SensorEntityDescription, ...]] = {
             name="Heating Status",
         ),
     ),
-    # Heat pump water heater (fork issue #3). Read-only: its machMode numbers
-    # and commands differ from "WH", and no HW was at hand to test a write.
+    # Heat pump water heater (fork issue #3). Its machMode numbers and commands
+    # differ from "WH"; the select and the number set the mode and the target
+    # temperature.
     "HW": (
         HonSensorEntityDescription(
             key="temp",
