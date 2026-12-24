@@ -7,6 +7,7 @@ from homeassistant.components.select import SelectEntity, SelectEntityDescriptio
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfTemperature, UnitOfTime, REVOLUTIONS_PER_MINUTE
 from homeassistant.core import callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.core import HomeAssistant
@@ -381,5 +382,10 @@ class HonHeatPumpWaterHeaterSelectEntity(HonSelectEntity):
         return mode if mode in self._attr_options else None
 
     async def async_select_option(self, option: str) -> None:
+        if option == "vac":
+            # The heater ignores holiday mode sent without dates (issue #3)
+            raise HomeAssistantError(
+                "Holiday mode needs dates: switch it on in the hOn app"
+            )
         await start_heat_pump_water_heater(self._device, mode=option)
         self.coordinator.async_set_updated_data({})
